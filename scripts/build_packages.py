@@ -64,7 +64,7 @@ def patch_manifest(pkg, label, vname):
         return 'android:authorities="' + m.group(1).replace('com.MA.Polyfield', pkg) + '"'
     s = re.sub(r'android:authorities="([^"]*)"', repl_auth, s)
     # manifest versionCode / versionName 同步更新
-    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="102"', s)
+    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="103"', s)
     s = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{vname}"', s)
     return s
 
@@ -83,13 +83,34 @@ def patch_activity(mode):
     return act0_clean.replace(target, repl, 1)
 
 results = []
+def patch_preferences_smali():
+    # 让菜单壳的 loadPrefBool / loadPrefInt / loadPrefString 强制读取 SharedPreferences 用户存档（修复不记忆选择）
+    pp = os.path.join(BUILD, 'smali_classes15/uk/lgl/Preferences.smali')
+    txt = open(pp, encoding='utf-8').read()
+    out = []
+    n_sub = 0
+    for ln in txt.splitlines(True):
+        st = ln.strip()
+        if st == 'sget-boolean v1, Luk/lgl/Preferences;->loadPref:Z':
+            out.append(ln.replace(st, 'const/4 v1, 0x1')); n_sub += 1
+        elif st == 'sget-boolean v0, Luk/lgl/Preferences;->loadPref:Z':
+            out.append(ln.replace(st, 'const/4 v0, 0x1')); n_sub += 1
+        else:
+            out.append(ln)
+    assert n_sub == 4, f'Expected 4 loadPref reads, found {n_sub}'
+    write_fresh(pp, ''.join(out))
+    print('Patched Preferences.smali: forced 4 loadPref sites (bool/int/long/string) to read SharedPreferences', flush=True)
+
+
 for key, pkg, label, vname, soname, mode in VARIANTS:
     print(f'===== BUILD {key} ({pkg}, mode={mode}) =====', flush=True)
+    if mode == 1:
+        patch_preferences_smali()
     write_fresh(BUILD + '/AndroidManifest.xml', patch_manifest(pkg, label, vname))
     act_txt = patch_activity(mode)
     assert ('StartWithoutPermission' in act_txt) == (mode == 1), f'activity StartWithoutPermission mismatch mode={mode}'
     write_fresh(act_smali_path, act_txt)
-    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 102', yml0)
+    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 103', yml0)
     yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
     write_fresh(BUILD + '/apktool.yml', yml)
 
@@ -99,7 +120,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
 
     raw = f'{OUT}/{key}-raw.apk'
     aligned = f'{OUT}/{key}-aligned.apk'
-    signed = f'{OUT}/gongneng-{key}-1.0.2.apk'
+    signed = f'{OUT}/gongneng-{key}-1.0.3.apk'
     for f in (raw, aligned, signed):
         if os.path.exists(f): os.remove(f)
 
@@ -127,7 +148,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     a = APK(signed)
     assert a.package == pkg, f'package {a.package} != {pkg}'
     assert b'nativeSetDevIdConfig' in c15, f'{key} missing new deviceID java methods'
-    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 102, f'bad version {a.version_name} {a.version_code}'
+    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 103, f'bad version {a.version_name} {a.version_code}'
     assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
     xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
     assert 'usesCleartextTraffic' in xmltree and '="0.7.6"' in xmltree, 'manifest cleartext or versionName wrong'

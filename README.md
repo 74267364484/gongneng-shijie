@@ -99,3 +99,32 @@
 
 ## 离线验证（v1.0.2）
 四种构建在 qemu-user + 真 `libil2cpp.so` 下全部通过：**菜单英文 41/41、菜单汉化 49/49、纯清道夫英文 42/42、纯清道夫汉化 50/50，0 失败**。新增断言覆盖：纯伤害群杀仅含 `dmgType=0` 且排除队友/自己/target=0、秒杀补刀仅纯伤害且限流、穿墙立即恢复碰撞、穿人只调用 `IgnoreCollision` 且成对恢复、空中复活不改 `choosenSpawnPos`、清道夫普通目标按时停止打击、锁血目标进入强压仍 0 个 `2..5` 包且关连击清空任务、假 ID 开关透传/随机稳定与跨对象变化/自定义/空值回退。
+
+
+## v1.0.3 修复（菜单记忆、防掉出地图、IP 验证机制说明与假 ID 补长）
+
+### 1. 服务端 IP 与设备号验证机制（反汇编结论）
+- 服务端 `_ip` 来自 `connectionToClient.get_address`（`KcpTransport.ServerGetClientAddress` -> `KcpServer.GetClientEndPoint` -> `Extensions.PrettyAddress`），为 socket 真实对端 **纯 IP 字符串（不含端口）**，客户端参数或 hook 无法伪造。
+- 封禁/踢出匹配 `ServerLocalUsers.IsSameOffender(user, ip, deviceID)`（`0x1202a68`）：`(user.ip == ip) || (IsUniqueDeviceID(deviceID) && user.deviceID == deviceID)`——**IP 相等 OR 有效设备号相等**，任一命中即算同一人；被 `GetUserState`、心跳 `CmdHeartBeat`、`SlowUpdate` 调用。因此只改 deviceID 无法绕过 IP 封禁（需网络层更换出口 IP），改 IP 不在客户端能力范围内。
+- `IsUniqueDeviceID`（`0x1202cac`）：非空、非 `"null"` 且长度 **24..64** 字符才返回 true。自定义假 ID 短于 24 字符时 v1.0.3 会确定性补齐到 32 字符（保留前缀，后缀由输入串的 FNV-1a/xorshift 确定性生成，同一输入每次补全相同），确保被服务端视为有效 deviceID。
+- `IsSameAdmin`（`0x1202d30`）：生效条件为 `user.deviceID == deviceID && IsUniqueDeviceID(deviceID)`（IP 兜底为不可达分支），只认有效 deviceID；开启随机假 ID 会使自身管理员身份失效（若原本有）。
+
+### 2. 修复菜单不记忆选择（菜单英文版与菜单汉化版）
+- 根因：Java `changeFeatureBool` 虽写了 SharedPreferences（文件名 `<包名>_preferences`，key 为 `String.valueOf(id)`），但读取函数 `loadPrefBool`/`loadPrefInt`/`loadPrefLong`/`loadPrefString` 只有在静态变量 `Preferences.loadPref == true` 时才采用读取结果，而 `loadPref` 默认 false 且从不被置 true。它们随后还会把默认值通过 `Changes` 回调发给 native 覆盖 `g_on/g_int/g_str`——导致每次展开菜单或切换分类时所有控件都弹回默认（滑条弹回 min、文本弹回空），重启也记不住。
+- 修复：
+  1. `scripts/build_packages.py` 在菜单版回编译前用 `patch_preferences_smali()` 把 `Preferences.smali` 中 4 处 `sget-boolean vX, ...->loadPref:Z` 替换为 `const/4 vX, 0x1`，强制 4 个 `loadPref*` 始终从 SharedPreferences 读取并回调 `Changes` 同步给 native。
+  2. native `JNI_OnLoad` 在 `init_feature_defaults()` 后立即调用 `restore_saved_prefs(env)`：通过 JNI 读取 `<包名>_preferences` 中 `contains(key)` 为 true 的项（仅恢复用户显式改过的项；SeekBar 值限制在 `[minV,maxV]` 内），重启进程未开菜单时也立即按用户设置生效。
+  3. `j_GetFeatureList` 的 Toggle `_True` 后缀改为根据当前 `g_on[r.id]` 实际状态生成。
+
+### 3. 根治“还是会掉出地图”（菜单版）
+- 根因（反汇编 `PlayerControl.Update` `0x1227720`–`0x12278fc` 与 `Respawn` 协程确认）：
+  - 游戏自救机制：环境/溺水计时耗尽时本地对自己发 `CmdDamageEntities(dmgType=0, dmg=15, target=自己netId, _data="drown")`，`health<=0 && dead==0` 时置 `dead=1` 并 `StartCoroutine(Death())` → `Respawn` 协程拉回地面；`SafeToDeploy(pos)` 全游戏唯一调用点在 `Respawn` 协程（`0x1234654`），返回 false 时自动换安全落点（日志 `"not safe to deploy switching position.."`）。
+  - 旧版默认开 `F_GOD` 每帧硬写 `health=100, dead=0` 且 `h_CKL` 拦截一切伤害 → `drown` 被挡，玩家在地图外死不了也触发不了重生；`F_SKIPDEPLOY` 把 `SafeToDeploy` 恒改为 true → 绕过唯一安全落点保险；`F_ONEHIT` 把对自己 `netId` 发的 `drown` 伤害从 15 放大到 255。
+- 修复（按确认方案）：
+  1. `h_CKL` 中 `F_GOD` 只拦截 `dmgType != 0`（子弹 `1` 和爆炸 `2..5`），放行 `dmgType == 0` 的意外/溺水伤害；`F_VEHGOD` 同理。
+  2. `h_PC_Update` 的 `F_GOD` 彻底不再硬写 `health`、`dead`、`hcCd`；`F_SKIPDEPLOY`、`F_FASTHEAL`、`F_HEALNOCd` 默认全部改为 **关**（避免回血抵消 drown 扣血）；`F_GOD`（挡子弹爆炸）和新增 `F_AUTORESCUE`（防掉出地图自动拉回）默认 **开**。
+  3. `h_CmdDamage` 仅在 `target != get_netid(me)`（目标是别人）时才修改伤害字节或追加补刀，打向自己的 `drown` 包原样透传 15 点伤害。
+  4. 新增 `F_AUTORESCUE`（菜单“移动”分类，默认开）：每 1.5 秒在原生 `IsGrounded` 且非穿墙/飞天/钻地状态下缓存安全地面坐标与平滑基准高度；当玩家低于该基准 80 米以上并持续满 3 秒未恢复时，自动 `teleport_local` 拉回最近安全地面（+2m）并清零速度恢复重力，输出 `AutoRescue` 日志。
+
+## 离线验证（v1.0.3）
+四种构建全部 0 失败：**菜单英文 50/50、菜单汉化 58/58、纯清道夫英文 47/47、纯清道夫汉化 55/55**。新增断言覆盖：God 不硬写 health/dead、只挡 dmgType=1/5 放行 dmgType=0、drown 自伤包保持 15 不被 OneHit 放大、自定义短假 ID 确定性补齐 32 且长串原样发、AutoRescue 3 秒宽限后拉回安全地面、开关默认值符合预期。

@@ -46,6 +46,7 @@ enum FID {
     // 地图与网络
     F_ANTIKICK = 1501,
     F_DEVID_FAKE = 1502,
+    F_AUTORESCUE = 1601,
     S_DEVID_MODE = 4003,
     T_DEVID_STR = 5005,
     T_MAPDATA = 5003, T_SPAWNSTR = 5004,
@@ -94,6 +95,7 @@ static const MenuRow kMenu[] = {
     { T_RESPAWNXYZ, CT_INPUT, 0, 0,0,0, "Respawn XYZ (x,y,z)", "复活点坐标x,y,z", nullptr, "0,50,0" },
     { B_SETRESPAWNHERE, CT_BUTTON, 0, 0,0,0, "Save Current Pos as Respawn", "把当前位置设为复活点", nullptr, nullptr },
     { F_AIRRES, CT_TOGGLE, 0, 0,0,0, "Air Respawn (+80m once)", "空中复活(重生抬高80米)", nullptr, nullptr },
+    { F_AUTORESCUE, CT_TOGGLE, 0, 1,0,0, "Anti-Fall-Out Auto Rescue", "防掉出地图(异常坠落拉回安全点)", nullptr, nullptr },
 
     // ---- 透视与瞄准 ----
     { -1, 0, 1, 0,0,0, "", "", nullptr, nullptr },
@@ -120,7 +122,7 @@ static const MenuRow kMenu[] = {
 
     // ---- 战斗 ----
     { -1, 0, 2, 0,0,0, "", "", nullptr, nullptr },
-    { F_GOD, CT_TOGGLE, 2, 1,0,0, "God Mode", "无敌", nullptr, nullptr },
+    { F_GOD, CT_TOGGLE, 2, 1,0,0, "God Mode (Blocks Bullets/Blasts)", "无敌(挡子弹爆炸·坠亡可重生)", nullptr, nullptr },
     { F_ONEHIT, CT_TOGGLE, 2, 1,0,0, "One Hit Kill", "秒杀", nullptr, nullptr },
     { F_DMGMUL, CT_TOGGLE, 2, 1,0,0, "Damage Multiplier", "伤害倍增", nullptr, nullptr },
     { S_DMGMUL, CT_SEEK, 2, 0,200,1000, "Damage Mult (%) min=200", "伤害倍率%", nullptr, nullptr },
@@ -131,11 +133,11 @@ static const MenuRow kMenu[] = {
     { S_AOK_INT, CT_SEEK, 2, 0,30,200, "Auto Kill Interval (0.1s)", "自动群杀间隔(0.1秒)", nullptr, nullptr },
     { F_AOE_NPC, CT_TOGGLE, 2, 1,0,0, "Hit NPCs in AoE", "群杀包含打NPC", nullptr, nullptr },
     { F_AOE_VEH, CT_TOGGLE, 2, 1,0,0, "Hit Vehicles in AoE", "群杀包含打载具", nullptr, nullptr },
-    { F_FASTHEAL, CT_TOGGLE, 2, 1,0,0, "Fast Health Regen", "快速回血", nullptr, nullptr },
-    { F_HEALNOCd, CT_TOGGLE, 2, 1,0,0, "No Heal Cooldown", "回血无冷却", nullptr, nullptr },
+    { F_FASTHEAL, CT_TOGGLE, 2, 0,0,0, "Fast Health Regen", "快速回血", nullptr, nullptr },
+    { F_HEALNOCd, CT_TOGGLE, 2, 0,0,0, "No Heal Cooldown", "回血无冷却", nullptr, nullptr },
     { F_INSTREPAIR, CT_TOGGLE, 2, 1,0,0, "Instant Vehicle Repair", "秒修车", nullptr, nullptr },
     { F_VEHGOD, CT_TOGGLE, 2, 1,0,0, "Vehicle God Mode", "载具无敌", nullptr, nullptr },
-    { F_SKIPDEPLOY, CT_TOGGLE, 2, 1,0,0, "Skip Safe Deploy Timer", "无视安全部署倒计时", nullptr, nullptr },
+    { F_SKIPDEPLOY, CT_TOGGLE, 2, 0,0,0, "Skip Safe Deploy Timer (Risky)", "无视安全部署倒计时(慎用)", nullptr, nullptr },
 
     // ---- 武器道具 ----
     { -1, 0, 3, 0,0,0, "", "", nullptr, nullptr },

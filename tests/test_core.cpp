@@ -187,13 +187,15 @@ int main(int argc, char** argv) {
     CHECK(g_hook_fail == 0, "All expected Dobby hooks installed on real libil2cpp with 0 failures");
 #if MODE_SCAV
     CHECK(g_hook_ok == (ENABLE_ZH ? 2 : 1), "Pure Scav: ONLY default-passthrough deviceID report hook (+ optional Text.set_text) installed; ZERO combat/movement cheat hooks");
-    bool anyDefOn = false; for (int i=0;i<6000;i++) if (g_on[i].load()) anyDefOn = true;
+    bool anyDefOn = false; for (int i=0;i<4096;i++) if (g_on[i].load()) anyDefOn = true;
     CHECK(!anyDefOn, "Pure Scav: every cheat toggle g_on is false by default");
 #else
     CHECK(g_hook_ok >= (ENABLE_ZH ? 25 : 24), "Menu build: all gameplay hooks + deviceID report hook installed");
     CHECK(!g_on[F_WALLCLIP].load() && !g_on[F_MODELCLIP].load() && !g_on[F_FLY].load() &&
           !g_on[F_LOWG].load() && !g_on[F_VEHFLY].load() && !g_on[F_AIRRES].load() && !g_on[F_DEVID_FAKE].load(),
           "Menu build: wallclip/modelclip/fly/lowg/vehfly/airrespawn/fakedevid all default OFF");
+    CHECK(!g_on[F_SKIPDEPLOY].load() && !g_on[F_FASTHEAL].load() && !g_on[F_HEALNOCd].load() && g_on[F_AUTORESCUE].load() && g_on[F_GOD].load(),
+          "Menu build: skipdeploy/fastheal/healnocd default OFF while god(anti bullet/blast) & autorescue default ON");
 #endif
 
     int missingOff = 0;
@@ -264,25 +266,33 @@ int main(int argc, char** argv) {
 printf("STEP 1\n"); fflush(stdout);
 try {
 
-    // 1. God mode & deploy
+    // 1. God mode (blocks bullets/blasts via CKL, never hard-writes health/dead so drown can trigger respawn)
     g_on[F_GOD].store(true); g_on[F_SKIPDEPLOY].store(true); g_on[F_ANTIKICK].store(false); g_on[F_FASTHEAL].store(false);
-    wf<int>(me, O_pc_health, 12);
+    g_on[F_AUTORESCUE].store(false);
+    wf<int>(me, O_pc_health, 12); wf<uint8_t>(me, O_pc_dead, 0);
     g_called_oUpdate = 0;
     h_PC_Update(me, nullptr);
-    CHECK(rf<int>(me, O_pc_health) == 100 && g_called_oUpdate == 1, "God mode sets health=100 in Update and calls original");
+    CHECK(rf<int>(me, O_pc_health) == 12 && rf<uint8_t>(me, O_pc_dead) == 0 && g_called_oUpdate == 1, "God mode no longer hard-writes health in Update");
+    wf<uint8_t>(me, O_pc_dead, 1);
+    h_PC_Update(me, nullptr);
+    CHECK(rf<uint8_t>(me, O_pc_dead) == 1, "God mode never overwrites dead flag back to 0");
+    wf<uint8_t>(me, O_pc_dead, 0);
+    g_on[F_SKIPDEPLOY].store(false);
 
     g_called_oCKL = 0;
     h_CKL(nullptr, nullptr, me, nullptr, 5, 0, 99999, 0, 0, nullptr);
-    CHECK(g_called_oCKL == 0, "CKL blocks damage to local player under God mode");
+    h_CKL(nullptr, nullptr, me, nullptr, 1, 0, 80, 0, 0, nullptr);
+    CHECK(g_called_oCKL == 0, "God mode blocks bullet (dmgType=1) and explosion (dmgType=5) damage");
+    h_CKL(nullptr, nullptr, me, nullptr, 0, 0, 15, 0, 0, nullptr);
+    CHECK(g_called_oCKL == 1, "God mode lets dmgType=0 drown/accident damage through so player can die & respawn");
     h_CKL(nullptr, nullptr, pE1, nullptr, 5, 0, 99999, 0, 0, nullptr);
-    CHECK(g_called_oCKL == 1, "CKL allows damage to enemy");
-
+    CHECK(g_called_oCKL == 2, "CKL allows damage to enemy under God mode");
     void* pvMock = alloc_mock(); void* vehMock = alloc_mock();
     wf<void*>(me, O_pc_pv, pvMock); wf<void*>(pvMock, O_pv_cv, vehMock); wf<uint32_t>(pvMock, O_pv_cvid, 777);
-    g_on[F_VEHGOD].store(true);
+    g_on[F_VEHGOD].store(true); g_called_oCKL = 0;
     h_CKL(nullptr, nullptr, nullptr, nullptr, 5, 0, 50, 0, 777, nullptr);
     h_CKL(nullptr, nullptr, nullptr, nullptr, 5, 0, 50, 0, 888, nullptr);
-    CHECK(g_called_oCKL == 2, "Vehicle god mode skips own vehicle 777, allows 888");
+    CHECK(g_called_oCKL == 1, "Vehicle god mode skips own vehicle 777, allows 888");
 
 
 } catch (...) { printf("EXC caught in block 1\n"); }
@@ -388,6 +398,10 @@ try {
           "One-hit sends normal 255 bullet + ONE pure dmgType=0 finisher to target netId (no dmgType=5)");
     h_CmdDamage(me, 1, 2, 20, 555, 0, p_str_new(""), nullptr);
     CHECK(g_cmds.size() == 3, "One-hit pure finisher is throttled per target (only 1 original bullet added within 100ms)");
+    g_cmds.clear();
+    h_CmdDamage(me, 0, 0, 15, 1001, 0, p_str_new("drown"), nullptr);
+    CHECK(g_cmds.size() == 1 && g_cmds[0].cnt == 15 && g_cmds[0].t == 0,
+          "Self-damage packets (drown to own netId) pass through with original 15 dmg (not buffed by OneHit)");
 
 
 } catch (...) { printf("EXC caught in block 7\n"); }
@@ -414,7 +428,7 @@ try {
     o_PC_RpcRespawn = nullptr; // no orig
     g_respawn_override_frames = 0;
     h_PC_RpcRespawn(me, nullptr, 0, nullptr);
-    g_on[F_GOD].store(false); g_on[F_FASTHEAL].store(false); g_on[F_MODELCLIP].store(false);
+    g_on[F_GOD].store(false); g_on[F_FASTHEAL].store(false); g_on[F_MODELCLIP].store(false); g_on[F_AUTORESCUE].store(false);
     h_PC_Update(me, nullptr);
     Vec3 rp = get_mock_pos(me);
     CHECK(fabsf(rp.x - 77) < 0.01f && fabsf(rp.y - 88) < 0.01f && fabsf(rp.z - 99) < 0.01f, "Custom respawn overrides position after respawn");
@@ -473,6 +487,30 @@ try {
     g_on[F_AIRRES].store(false);
     h_PC_RpcRespawn(me, nullptr, 0, nullptr);
     CHECK(g_respawn_override_frames == 0, "Turning air respawn off clears pending override frames");
+#if !MODE_SCAV
+    {
+        struct FakeG { static bool ok(void*, const void*) { return true; } };
+        bool (*savedIG)(void*, const void*) = o_PC_IsGrounded;
+        o_PC_IsGrounded = FakeG::ok;
+        set_mock_pos(me, {50.0f, 100.0f, 50.0f});
+        s_has_safe_ground = false; s_last_ground_sample = 0; s_void_since = 0; s_last_rescue_ms = 0;
+        g_on[F_AUTORESCUE].store(true);
+        wf<uint8_t>(me, O_pc_dead, 0); wf<int>(me, O_pc_health, 100);
+        h_PC_Update(me, nullptr);
+        CHECK(s_has_safe_ground, "AutoRescue recorded safe ground position when grounded");
+        set_mock_pos(me, {50.0f, -100.0f, 50.0f});
+        h_PC_Update(me, nullptr);
+        Vec3 pBefore = get_mock_pos(me);
+        CHECK(pBefore.y == -100.0f, "AutoRescue waits 3s grace period before pulling player");
+        s_void_since = now_ms() - 4000;
+        h_PC_Update(me, nullptr);
+        Vec3 pAfter = get_mock_pos(me);
+        CHECK(pAfter.y > 95.0f && fabsf(pAfter.x - 50.0f) < 0.1f && fabsf(pAfter.z - 50.0f) < 0.1f,
+              "AutoRescue teleports player back to last safe ground after being below ground-80m for 3s");
+        g_on[F_AUTORESCUE].store(false);
+        o_PC_IsGrounded = savedIG;
+    }
+#endif
     wf<void*>(me, O_pc_cg, savedCg); wf<void*>(pAlly, O_pc_cg, savedAlCg);
 } catch (...) { printf("EXC caught in block 9B\n"); }
 
@@ -581,7 +619,15 @@ try {
     set_devid_config(2, "MyCustomDevID-777");
     g_sync_calls.clear();
     h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
-    CHECK(g_sync_calls.size() == 1 && g_sync_calls[0].second == "MyCustomDevID-777", "Custom fake deviceID sends exact custom string to server");
+    std::string got17 = g_sync_calls.empty() ? "" : g_sync_calls[0].second;
+    CHECK(got17.size() == 32 && got17.rfind("MyCustomDevID-777", 0) == 0, "Custom deviceID shorter than 24 chars is auto-padded to 32 chars keeping prefix");
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    CHECK(g_sync_calls.size() == 2 && g_sync_calls[1].second == got17, "Padded custom deviceID suffix is deterministic across calls");
+    std::string longCus = "ABCDEF0123456789ABCDEF0123456789ABCD";
+    set_devid_config(2, longCus);
+    g_sync_calls.clear();
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    CHECK(g_sync_calls.size() == 1 && g_sync_calls[0].second == longCus, "Custom deviceID of 24..64 chars is sent verbatim without padding");
 
     set_devid_config(2, "  <>/|*  "); // cleans to empty -> fallback random instead of server null
     g_sync_calls.clear();

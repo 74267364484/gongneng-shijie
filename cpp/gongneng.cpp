@@ -1199,7 +1199,7 @@ static void exec_button(int id) {
     void* me = local_player();
     switch (id) {
         case B_TPXYZ: {
-            Vec3 p; bool ok = false; parse_xyz(get_gstr(T_TPXYZ), p, ok);
+            Vec3 p; bool ok = false; parse_xyz(get_gstr(T_TPXYZ).empty() ? "0,30,0" : get_gstr(T_TPXYZ), p, ok);
             if (ok) teleport_local(p);
             break;
         }
@@ -1483,6 +1483,22 @@ static std::string sanitize_devid(const std::string& in) {
     return out;
 }
 
+static std::string pad_custom_devid(const std::string& clean) {
+    if (clean.empty()) return "";
+    if (clean.size() > 64) return clean.substr(0, 64);
+    if (clean.size() >= 24) return clean;
+    // 确定性 FNV-1a + xorshift 后缀补齐到 32 字符：同一输入每次补全结果完全一致，且满足服务端 24..64 位有效 deviceID 要求
+    uint64_t h = 1469598103934665603ULL;
+    for (unsigned char c : clean) { h ^= c; h *= 1099511628211ULL; }
+    std::string out = clean;
+    static const char* hx = "0123456789abcdef";
+    while (out.size() < 32) {
+        h ^= h << 13; h ^= h >> 7; h ^= h << 17;
+        out.push_back(hx[h & 0xF]);
+    }
+    return out;
+}
+
 static bool get_devid_config(bool& randomMode, std::string& customStr) {
 #if MODE_SCAV
     pthread_mutex_lock(&g_devid_mtx);
@@ -1536,8 +1552,8 @@ static void h_CmdSyncPlayersData(void* self, void* nameStr, int clsIdx, void* de
             }
             chosen = g_match_fake_id;
         } else {
-            chosen = sanitize_devid(customRaw);
-            if (chosen.empty()) chosen = make_rand_hex32(); // 防止空/n/a 被服务端写成 "null"
+            chosen = pad_custom_devid(sanitize_devid(customRaw));
+            if (chosen.empty()) chosen = make_rand_hex32(); // 空/n/a 回退随机，避免服务端写成 "null"
         }
         void* s = chosen.empty() ? nullptr : p_str_new(chosen.c_str());
         if (s) {
@@ -1563,6 +1579,10 @@ static int h_il2cpp_init_wrap(const char* name) {
 }
 
 static void* s_col_off_target = nullptr;
+static bool s_has_safe_ground = false;
+static Vec3 s_safe_ground_pos = {0,0,0};
+static float s_ground_avg_y = 0.0f;
+static long long s_last_ground_sample = 0, s_void_since = 0, s_last_rescue_ms = 0;
 static std::vector<std::pair<void*, void*>> s_mc_pairs;
 static void* get_ctrl_capsule(void* playerObj) {
     if (!playerObj || O_pc_cg < 0 || O_cg_ctrlcols < 0) return nullptr;
@@ -1584,11 +1604,39 @@ static void h_PC_Update(void* self, const void* m) {
     void* me = local_player();
     if (!me || self != me) return;
 
-    // 无敌
-    if (g_on[F_GOD].load()) {
-        wf<int>(self, O_pc_health, 100);
-        wf<uint8_t>(self, O_pc_dead, 0);
-        wf<float>(self, O_pc_hcCd, 0.0f);
+    // 无敌不再硬写 health / dead / hcCd：由 h_CKL 拦截子弹与爆炸伤害实现，保留原生 drown/意外致死重生能力
+
+    // 防掉出地图自动救援：周期性缓存站立安全地面；若比地面参考高度低 80m 以上且持续 3 秒未恢复，拉回安全地面
+    if (g_on[F_AUTORESCUE].load() && O_pc_dead >= 0 && O_pc_health >= 0) {
+        long long nowT = now_ms();
+        bool safeNow = (nowT - s_last_ground_sample >= 1500) &&
+                       !g_on[F_WALLCLIP].load() && !g_on[F_SINK].load() && !g_on[F_FLY].load() &&
+                       rf<uint8_t>(self, O_pc_dead) == 0 && rf<int>(self, O_pc_health) > 0 &&
+                       (o_PC_IsGrounded ? o_PC_IsGrounded(self, m) : false);
+        if (safeNow) {
+            Vec3 gp = obj_pos(self);
+            s_last_ground_sample = nowT;
+            if (!s_has_safe_ground) { s_safe_ground_pos = gp; s_ground_avg_y = gp.y; s_has_safe_ground = true; }
+            else { s_safe_ground_pos = gp; s_ground_avg_y = s_ground_avg_y * 0.7f + gp.y * 0.3f; }
+        }
+        Vec3 curP = obj_pos(self);
+        if (s_has_safe_ground && curP.y < s_ground_avg_y - 80.0f) {
+            if (s_void_since == 0) s_void_since = nowT;
+            if (nowT - s_void_since >= 3000 && nowT - s_last_rescue_ms >= 5000) {
+                Vec3 tp = s_safe_ground_pos; tp.y += 2.0f;
+                g_respawn_override_frames = 0;
+                g_prev_fly = false;
+                void* rb2 = rf<void*>(self, O_pc_rigid);
+                if (valid_obj(rb2)) rb_set_grav(rb2, true);
+                teleport_local(tp);
+                s_last_rescue_ms = nowT;
+                s_void_since = 0;
+                logf("AutoRescue: fell out of map (y=%.1f < groundAvg=%.1f-80 for 3s), rescued to safe ground (%.1f, %.1f, %.1f)",
+                     curP.y, s_ground_avg_y, tp.x, tp.y, tp.z);
+            }
+        } else {
+            s_void_since = 0;
+        }
     }
     // 快速回血 / 无冷却
     if (g_on[F_FASTHEAL].load() || g_on[F_HEALNOCd].load()) {
@@ -1881,10 +1929,11 @@ static void h_CKL(void* issuedP, void* issuedNPC, void* targetP, void* targetNPC
     if (g_core_ready.load()) {
         void* me = local_player();
         if (me) {
-            // 无敌：本地玩家不受伤
-            if (g_on[F_GOD].load() && targetP == me && vehID == 0) return;
-            // 载具无敌：当前乘坐载具不受伤（或自己所有载具）
-            if (g_on[F_VEHGOD].load() && vehID != 0) {
+            // 无敌（新版）：只拦子弹(dmgType=1)与爆炸(dmgType 2..5)，放行 dmgType=0 意外/溺水(drown)环境伤害，
+            // 让玩家掉出地图/深水区时仍能被原生 drown 扣血归零触发 Death()->Respawn 回到安全地面，绝不困死在地图外。
+            if (g_on[F_GOD].load() && targetP == me && vehID == 0 && dmgType != 0) return;
+            // 载具无敌：同样只拦非意外伤害，避免环境异常卡死
+            if (g_on[F_VEHGOD].load() && vehID != 0 && dmgType != 0) {
                 void* pv = rf<void*>(me, O_pc_pv);
                 if (valid_obj(pv) && vehID == rf<uint32_t>(pv, O_pv_cvid)) return;
             }
@@ -1897,7 +1946,7 @@ static void h_CKL(void* issuedP, void* issuedNPC, void* targetP, void* targetNPC
 static void h_CmdDamage(void* self, uint8_t dmgType, uint8_t weaponID, uint8_t dmg,
                         uint32_t target, uint8_t isNPC, void* data, const void* m) {
     void* me = local_player();
-    bool isMine = me && self == me;
+    bool isMine = me && self == me && target != get_netid(me);
     uint8_t outDmg = dmg;
     if (isMine && g_core_ready.load()) {
         if (g_on[F_ONEHIT].load()) outDmg = 255;
@@ -2659,7 +2708,7 @@ extern "C" jobjectArray JNICALL j_GetFeatureList(JNIEnv* env, jobject) {
         if (r.type == CT_TOGGLE) {
             snprintf(head, sizeof(head), "%d_Toggle_%s", r.id, lbl);
             item = head;
-            if (r.defB) item += "_True";
+            if (g_on[r.id].load()) item += "_True";
         } else if (r.type == CT_SEEK) {
             snprintf(head, sizeof(head), "%d_SeekBar_%s_%d_%d", r.id, lbl, r.minV, r.maxV);
             item = head;
@@ -2942,6 +2991,89 @@ static void init_feature_defaults() {
     }
 }
 
+#if !MODE_SCAV
+static void restore_saved_prefs(JNIEnv* env) {
+    if (!env) return;
+    jclass atCls = env->FindClass("android/app/ActivityThread");
+    if (!atCls || env->ExceptionCheck()) { env->ExceptionClear(); return; }
+    jmethodID curApp = env->GetStaticMethodID(atCls, "currentApplication", "()Landroid/app/Application;");
+    if (!curApp) { env->ExceptionClear(); env->DeleteLocalRef(atCls); return; }
+    jobject ctx = env->CallStaticObjectMethod(atCls, curApp);
+    env->DeleteLocalRef(atCls);
+    if (!ctx || env->ExceptionCheck()) { env->ExceptionClear(); return; }
+
+    jclass ctxCls = env->GetObjectClass(ctx);
+    jmethodID getPkg = env->GetMethodID(ctxCls, "getPackageName", "()Ljava/lang/String;");
+    jmethodID getSP = env->GetMethodID(ctxCls, "getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;");
+    jstring pkg = getPkg ? (jstring)env->CallObjectMethod(ctx, getPkg) : nullptr;
+    if (!pkg || !getSP || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(ctxCls); env->DeleteLocalRef(ctx); return;
+    }
+    const char* pk = env->GetStringUTFChars(pkg, nullptr);
+    std::string prefName = std::string(pk ? pk : "") + "_preferences";
+    if (pk) env->ReleaseStringUTFChars(pkg, pk);
+    env->DeleteLocalRef(pkg);
+    jstring jprefName = env->NewStringUTF(prefName.c_str());
+    jobject sp = env->CallObjectMethod(ctx, getSP, jprefName, 0);
+    env->DeleteLocalRef(jprefName);
+    if (!sp || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(ctxCls); env->DeleteLocalRef(ctx); return;
+    }
+
+    jclass spCls = env->GetObjectClass(sp);
+    jmethodID mContains = env->GetMethodID(spCls, "contains", "(Ljava/lang/String;)Z");
+    jmethodID mGetBool = env->GetMethodID(spCls, "getBoolean", "(Ljava/lang/String;Z)Z");
+    jmethodID mGetInt = env->GetMethodID(spCls, "getInt", "(Ljava/lang/String;I)I");
+    jmethodID mGetStr = env->GetMethodID(spCls, "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    if (!mContains || !mGetBool || !mGetInt || !mGetStr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(spCls); env->DeleteLocalRef(sp); env->DeleteLocalRef(ctxCls); env->DeleteLocalRef(ctx);
+        return;
+    }
+
+    int restored = 0;
+    for (int i = 0; i < kMenuCount; i++) {
+        const MenuRow& r = kMenu[i];
+        if (r.id < 0) continue;
+        char kb[32]; snprintf(kb, sizeof(kb), "%d", r.id);
+        jstring key = env->NewStringUTF(kb);
+        jboolean has = env->CallBooleanMethod(sp, mContains, key);
+        if (env->ExceptionCheck()) { env->ExceptionClear(); env->DeleteLocalRef(key); continue; }
+        if (has == JNI_TRUE) {
+            if (r.type == CT_TOGGLE && mGetBool) {
+                jboolean v = env->CallBooleanMethod(sp, mGetBool, key, (jboolean)(r.defB != 0));
+                g_on[r.id].store(v == JNI_TRUE);
+                restored++;
+            } else if (r.type == CT_SEEK && mGetInt) {
+                jint v = env->CallIntMethod(sp, mGetInt, key, r.minV);
+                if (v < r.minV) v = r.minV;
+                if (v > r.maxV) v = r.maxV;
+                g_int[r.id].store(v);
+                restored++;
+            } else if (r.type == CT_SPINNER && mGetInt) {
+                jint v = env->CallIntMethod(sp, mGetInt, key, 0);
+                if (v < 0) v = 0;
+                g_int[r.id].store(v);
+                restored++;
+            } else if (r.type == CT_INPUT && mGetStr) {
+                jstring jv = (jstring)env->CallObjectMethod(sp, mGetStr, key, nullptr);
+                if (jv) {
+                    const char* c = env->GetStringUTFChars(jv, nullptr);
+                    if (c) { set_gstr(r.id, c); env->ReleaseStringUTFChars(jv, c); restored++; }
+                    env->DeleteLocalRef(jv);
+                }
+            }
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(key);
+    }
+    logf("restore_saved_prefs: restored %d saved user preferences from SharedPreferences", restored);
+    env->DeleteLocalRef(spCls); env->DeleteLocalRef(sp); env->DeleteLocalRef(ctxCls); env->DeleteLocalRef(ctx);
+}
+#endif
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
@@ -2954,11 +3086,14 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     init_log_path(cmdline);
     install_sig_handlers();
 
-    // 默认值初始化（严格与菜单表一致）
+    // 默认值初始化（严格与菜单表一致），随后从 SharedPreferences 恢复用户已保存的选择
     memset(g_on, 0, sizeof(g_on));
     memset(g_int, 0, sizeof(g_int));
     memset(g_str, 0, sizeof(g_str));
     init_feature_defaults();
+#if !MODE_SCAV
+    restore_saved_prefs(env);
+#endif
 
     jclass menu = env->FindClass("uk/lgl/Menu");
     if (menu) {
