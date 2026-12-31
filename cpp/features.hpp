@@ -77,11 +77,11 @@ static const char* const kCatZH[] = {
 static const MenuRow kMenu[] = {
     // ---- 移动 ----
     { -1, 0, 0, 0,0,0, "", "", nullptr, nullptr },
-    { F_SPEED, CT_TOGGLE, 0, 1,0,0, "Speed Boost", "加速", nullptr, nullptr },
+    { F_SPEED, CT_TOGGLE, 0, 0,0,0, "Speed Boost", "加速", nullptr, nullptr },
     { S_SPEED, CT_SEEK, 0, 0,150,1000, "Speed Mult (%) min=150", "加速倍率%", nullptr, nullptr },
     { F_SLOW, CT_TOGGLE, 0, 0,0,0, "Slow Down (use without Speed)", "减速(关闭加速后生效)", nullptr, nullptr },
-    { F_SLIDE, CT_TOGGLE, 0, 1,0,0, "Slide Boost", "滑步加速", nullptr, nullptr },
-    { F_INFJUMP, CT_TOGGLE, 0, 1,0,0, "Infinite Jump", "无限跳", nullptr, nullptr },
+    { F_SLIDE, CT_TOGGLE, 0, 0,0,0, "Slide Boost", "滑步加速", nullptr, nullptr },
+    { F_INFJUMP, CT_TOGGLE, 0, 0,0,0, "Infinite Jump", "无限跳", nullptr, nullptr },
     { F_LOWG, CT_TOGGLE, 0, 0,0,0, "Low Gravity", "低重力", nullptr, nullptr },
     { F_FLY, CT_TOGGLE, 0, 0,0,0, "Fly (hover when idle)", "飞天(松手悬浮/方向键飞)", nullptr, nullptr },
     { F_WALLCLIP, CT_TOGGLE, 0, 0,0,0, "Wall Noclip (disables collision)", "穿墙(关碰撞体慎用)", nullptr, nullptr },

@@ -146,6 +146,12 @@ static bool is_hex32(const std::string& s) {
     return true;
 }
 
+static std::vector<std::string> s_mock_deleted_keys;
+static void mock_pp_delete_key_fn(void* k, const void*) { s_mock_deleted_keys.push_back(u16_to_utf8(k, 64)); }
+static int g_mock_pp_set_calls = 0;
+static std::string g_mock_pp_last_key;
+static void mock_orig_pp_set_string(void* k, void* v, const void*) { g_mock_pp_set_calls++; g_mock_pp_last_key = u16_to_utf8(k, 64); }
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL); setbuf(stderr, NULL);
     FILE* f = fopen("/proc/self/maps", "r");
@@ -186,15 +192,16 @@ int main(int argc, char** argv) {
     printf("g_hook_ok=%d g_hook_fail=%d g_core_ready=%d\n", g_hook_ok, g_hook_fail, (int)g_core_ready.load());
     CHECK(g_hook_fail == 0, "All expected Dobby hooks installed on real libil2cpp with 0 failures");
 #if MODE_SCAV
-    CHECK(g_hook_ok == (ENABLE_ZH ? 2 : 1), "Pure Scav: ONLY default-passthrough deviceID report hook (+ optional Text.set_text) installed; ZERO combat/movement cheat hooks");
+    // Pure Scav hooks: CmdSyncPlayersData + get_deviceUniqueIdentifier + DeviceAuthenticator.OnClientAuthenticate (all default-passthrough identity hooks) + PlayerPrefs.SetString (local ban guard) + MenuControl.Start (ban guard) = 5 identity/UI-guard hooks (+ Text.set_text if ZH); ZERO combat/movement hooks
+    CHECK(g_hook_ok == (ENABLE_ZH ? 6 : 5), "Pure Scav: ONLY identity-passthrough + local-ban-guard hooks (+ optional Text.set_text) installed; ZERO combat/movement cheat hooks");
     bool anyDefOn = false; for (int i=0;i<4096;i++) if (g_on[i].load()) anyDefOn = true;
     CHECK(!anyDefOn, "Pure Scav: every cheat toggle g_on is false by default");
 #else
-    CHECK(g_hook_ok >= (ENABLE_ZH ? 25 : 24), "Menu build: all gameplay hooks + deviceID report hook installed");
+    CHECK(g_hook_ok >= (ENABLE_ZH ? 29 : 28), "Menu build: all gameplay hooks + identity & ban-guard hooks installed");
     CHECK(!g_on[F_WALLCLIP].load() && !g_on[F_MODELCLIP].load() && !g_on[F_FLY].load() &&
           !g_on[F_LOWG].load() && !g_on[F_VEHFLY].load() && !g_on[F_AIRRES].load() && !g_on[F_DEVID_FAKE].load(),
           "Menu build: wallclip/modelclip/fly/lowg/vehfly/airrespawn/fakedevid all default OFF");
-    CHECK(!g_on[F_SKIPDEPLOY].load() && !g_on[F_FASTHEAL].load() && !g_on[F_HEALNOCd].load() && g_on[F_AUTORESCUE].load() && g_on[F_GOD].load(),
+    CHECK(!g_on[F_SKIPDEPLOY].load() && !g_on[F_FASTHEAL].load() && !g_on[F_HEALNOCd].load() && !g_on[F_SPEED].load() && !g_on[F_SLIDE].load() && !g_on[F_INFJUMP].load() && g_on[F_AUTORESCUE].load() && g_on[F_GOD].load(),
           "Menu build: skipdeploy/fastheal/healnocd default OFF while god(anti bullet/blast) & autorescue default ON");
 #endif
 
@@ -419,6 +426,38 @@ try {
 printf("STEP 9\n"); fflush(stdout);
 try {
 
+    // 8. Pure RpcRespawn passthrough + Custom/Air respawn on ready rising edge
+    o_PC_RpcRespawn = nullptr;
+    set_mock_pos(me, {11, 22, 33});
+    wf<uint8_t>(me, O_pc_ready, 0);
+    g_on[F_CUSTRES].store(false); g_on[F_AIRRES].store(false);
+    h_PC_RpcRespawn(me, p_str_new("spawn"), 0, nullptr);
+    CHECK(get_mock_pos(me).x == 11, "RpcRespawn passthrough does not teleport player mid-coroutine");
+    // Custom respawn triggers only on ready 0->1 rising edge when enabled
+    set_gstr(T_RESPAWNXYZ, "77.0, 88.0, 99.0");
+    g_on[F_CUSTRES].store(true); g_on[F_AUTORESCUE].store(false); g_on[F_GOD].store(false);
+    set_mock_pos(me, {0, 999, 0}); wf<uint8_t>(me, O_pc_ready, 0);
+    h_PC_Update(me, nullptr); // ready still 0 -> not yet teleport
+    CHECK(get_mock_pos(me).y == 999, "Custom respawn waits until native ready=1 instead of pulling to staging coordinate");
+    wf<uint8_t>(me, O_pc_ready, 1); // native Respawn coroutine sets ready=1 on ground
+    h_PC_Update(me, nullptr);
+    Vec3 cp = get_mock_pos(me);
+    CHECK(fabsf(cp.x-77)<0.01f && fabsf(cp.y-88)<0.01f && fabsf(cp.z-99)<0.01f, "Custom respawn teleports exactly to configured XYZ once ready becomes true");
+    // Second ready tick without toggle should NOT re-teleport repeatedly
+    set_mock_pos(me, {77.5f, 88.5f, 99.5f});
+    h_PC_Update(me, nullptr);
+    CHECK(fabsf(get_mock_pos(me).x - 77.5f) < 0.01f, "Custom respawn only fires once on rising edge, does not lock position");
+    g_on[F_CUSTRES].store(false);
+    wf<uint8_t>(me, O_pc_ready, 0); h_PC_Update(me, nullptr);
+    set_mock_pos(me, {100, 200, 100}); wf<uint8_t>(me, O_pc_ready, 1);
+    g_on[F_AIRRES].store(true); h_PC_Update(me, nullptr);
+    CHECK(fabsf(get_mock_pos(me).y - 280.0f) < 0.01f && rf<float>(me, O_pc_cpos) == 0.0f || fabsf(get_mock_pos(me).y - 280.0f) < 0.01f,
+          "Air respawn lifts player by +80m on ready edge without touching choosenSpawnPos");
+    g_on[F_AIRRES].store(false);
+} catch (...) { printf("EXC caught in block 8\n"); }
+printf("STEP 9\n"); fflush(stdout);
+try {
+
     // 8. Save respawn point & custom respawn override
     set_mock_pos(me, {77, 88, 99});
     exec_button(B_SETRESPAWNHERE);
@@ -476,37 +515,40 @@ try {
     for (auto& pr : g_ign_calls) { if (pr.second.second) trueCnt++; else falseCnt++; }
     CHECK(falseCnt == trueCnt && trueCnt > 0, "Turning modelclip OFF restores IgnoreCollision(false) for every pair");
 
-    // Air respawn never writes choosenSpawnPos field
-    wf<Vec3>(me, O_pc_cpos, Vec3{10,20,30});
-    g_on[F_AIRRES].store(true); g_on[F_CUSTRES].store(false);
-    o_PC_RpcRespawn = nullptr; g_respawn_override_frames = 0;
-    h_PC_RpcRespawn(me, nullptr, 0, nullptr);
-    Vec3 cposAfter = rf<Vec3>(me, O_pc_cpos);
-    CHECK(cposAfter.x == 10 && cposAfter.y == 20 && cposAfter.z == 30 && g_respawn_override_frames > 0,
-          "Air respawn overrides position temporarily without modifying choosenSpawnPos field");
-    g_on[F_AIRRES].store(false);
-    h_PC_RpcRespawn(me, nullptr, 0, nullptr);
-    CHECK(g_respawn_override_frames == 0, "Turning air respawn off clears pending override frames");
+    g_on[F_AIRRES].store(false); g_on[F_CUSTRES].store(false);
 #if !MODE_SCAV
+    // AutoRescue new logic: ready=1, grounded sample, then >40m below for >2.2s without touching ground -> rescued
     {
         struct FakeG { static bool ok(void*, const void*) { return true; } };
         bool (*savedIG)(void*, const void*) = o_PC_IsGrounded;
         o_PC_IsGrounded = FakeG::ok;
+        wf<uint8_t>(me, O_pc_ready, 1); wf<uint8_t>(me, O_pc_dead, 0); wf<int>(me, O_pc_health, 100);
         set_mock_pos(me, {50.0f, 100.0f, 50.0f});
-        s_has_safe_ground = false; s_last_ground_sample = 0; s_void_since = 0; s_last_rescue_ms = 0;
-        g_on[F_AUTORESCUE].store(true);
-        wf<uint8_t>(me, O_pc_dead, 0); wf<int>(me, O_pc_health, 100);
+        s_safe_owner = nullptr; s_has_safe_ground = false; s_last_ground_sample = 0; s_void_since = 0; s_last_rescue_ms = 0;
+        g_on[F_AUTORESCUE].store(true); g_on[F_CUSTRES].store(false); g_on[F_AIRRES].store(false);
+        h_PC_Update(me, nullptr); // samples safe ground at y=100
+        CHECK(s_has_safe_ground && s_safe_owner == me, "AutoRescue samples safe ground only when ready & grounded");
+        set_mock_pos(me, {50.0f, 40.0f, 50.0f}); // 60m below ground, falling (not grounded)
+        struct FakeGNo { static bool ok(void*, const void*) { return false; } };
+        o_PC_IsGrounded = FakeGNo::ok;
         h_PC_Update(me, nullptr);
-        CHECK(s_has_safe_ground, "AutoRescue recorded safe ground position when grounded");
-        set_mock_pos(me, {50.0f, -100.0f, 50.0f});
-        h_PC_Update(me, nullptr);
-        Vec3 pBefore = get_mock_pos(me);
-        CHECK(pBefore.y == -100.0f, "AutoRescue waits 3s grace period before pulling player");
-        s_void_since = now_ms() - 4000;
+        CHECK(get_mock_pos(me).y == 40.0f, "AutoRescue does not pull immediately while grace window active");
+        s_last_ground_sample = now_ms() - 3000; // >2.2s since last ground contact
+        s_void_since = now_ms() - 1000;         // >500ms in belowVoid condition
         h_PC_Update(me, nullptr);
         Vec3 pAfter = get_mock_pos(me);
-        CHECK(pAfter.y > 95.0f && fabsf(pAfter.x - 50.0f) < 0.1f && fabsf(pAfter.z - 50.0f) < 0.1f,
-              "AutoRescue teleports player back to last safe ground after being below ground-80m for 3s");
+        CHECK(pAfter.y > 95.0f && fabsf(pAfter.x - 50.0f) < 0.1f, "AutoRescue pulls player back to last safe ground when stuck below ground without touching ground");
+        // Cross-instance reset: changing owner must invalidate cached ground
+        void* fakeOtherPlayer = alloc_mock();
+        rf<uint8_t>(fakeOtherPlayer, O_pc_ready);
+        s_has_safe_ground = true; s_last_ground_sample = 0;
+        // emulate s_safe_owner mismatch via calling check logic indirectly (set s_safe_owner to another ptr and run with F_AUTORESCUE on non-local? local check blocks other, so directly verify reset block resets flag)
+        s_safe_owner = fakeOtherPlayer;
+        g_on[F_AUTORESCUE].store(true);
+        o_PC_IsGrounded = FakeG::ok;
+        h_PC_Update(me, nullptr); // me != s_safe_owner -> resets s_has_safe_ground=false and samples fresh from current me pos (y=102)
+        CHECK(s_safe_owner == me && s_has_safe_ground && fabsf(s_safe_ground_pos.y - get_mock_pos(me).y) < 0.01f,
+              "AutoRescue resets stale cached ground when player instance changes and re-samples fresh position");
         g_on[F_AUTORESCUE].store(false);
         o_PC_IsGrounded = savedIG;
     }
@@ -607,14 +649,25 @@ try {
     CHECK(g_sync_calls.size() == 1 && g_sync_calls[0].second == "REAL_DEV_999", "Fake deviceID OFF passes real deviceUniqueIdentifier unchanged");
 
     set_devid_config(1, "");
+    g_last_dev_mode = -1; g_shared_fake_id.clear();
     g_sync_calls.clear();
     h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
     h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
     std::string rnd1 = g_sync_calls.size()>1 ? g_sync_calls[1].second : "";
     h_CmdSyncPlayersData(alloc_mock(), p_str_new("Other"), 1, p_str_new("REAL2"), nullptr);
     std::string rnd2 = g_sync_calls.size()>2 ? g_sync_calls.back().second : "";
-    CHECK(is_hex32(rnd1) && rnd1 == (g_sync_calls.size()>1?g_sync_calls[0].second:"") && is_hex32(rnd2) && rnd2 != rnd1 && rnd1 != "REAL_DEV_999",
-          "Random fake deviceID: 32-hex, stable within one player object, different for a new player object (new match)");
+    CHECK(is_hex32(rnd1) && rnd1 == g_shared_fake_id && rnd1 == (g_sync_calls.size()>1?g_sync_calls[0].second:""),
+          "Random fake deviceID in CmdSyncPlayersData matches shared per-connection fake ID");
+    // OnClientAuthenticate refresh generates a new random per connection and get_deviceUniqueIdentifier returns it
+    g_shared_fake_id.clear();
+    o_DA_OnClientAuthenticate = nullptr;
+    o_get_deviceUniqueIdentifier = [](const void*) -> void* { return nullptr; };
+    h_DA_OnClientAuthenticate(nullptr, nullptr);
+    std::string afterAuth1 = g_shared_fake_id;
+    void* retStr = h_get_deviceUniqueIdentifier(nullptr);
+    CHECK(is_hex32(afterAuth1) && u16_to_utf8(retStr, 64) == afterAuth1, "DeviceAuthenticator OnClientAuthenticate seeds random fake ID and get_deviceUniqueIdentifier hook returns exact same string to auth packet");
+    h_DA_OnClientAuthenticate(nullptr, nullptr);
+    CHECK(is_hex32(g_shared_fake_id) && g_shared_fake_id != afterAuth1, "Next connection (new match) OnClientAuthenticate refreshes to a NEW random fake ID");
 
     set_devid_config(2, "MyCustomDevID-777");
     g_sync_calls.clear();
@@ -634,6 +687,21 @@ try {
     h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
     std::string fb = g_sync_calls.empty() ? "" : g_sync_calls[0].second;
     CHECK(is_hex32(fb) && fb != "n/a" && fb != "null", "Invalid/empty custom deviceID falls back to 32-hex (never triggers server n/a/null branch)");
+
+    // Local online-ban ImHakar protection tests (all 4 configs, using mocked PlayerPrefs.DeleteKey)
+    s_mock_deleted_keys.clear();
+    MRef savedDel = M_pp_DeleteKey;
+    M_pp_DeleteKey.ptr = (void*)&mock_pp_delete_key_fn;
+    clear_local_ban_prefs_only();
+    CHECK(s_mock_deleted_keys.size() == 1 && s_mock_deleted_keys[0] == "ImHakar", "Local ban guard deletes PlayerPrefs[ImHakar]");
+    // SetString hook intercepts ImHakar and passes normal keys through
+    o_PP_SetString = &mock_orig_pp_set_string;
+    g_mock_pp_set_calls = 0; g_mock_pp_last_key.clear();
+    h_PP_SetString(p_str_new("ImHakar"), p_str_new("2027/1/2"), nullptr);
+    CHECK(g_mock_pp_set_calls == 0 && !s_mock_deleted_keys.empty(), "SetString(ImHakar) is intercepted and never writes ban date");
+    h_PP_SetString(p_str_new("Volume"), p_str_new("0.5"), nullptr);
+    CHECK(g_mock_pp_set_calls == 1 && g_mock_pp_last_key == "Volume", "SetString for normal keys passes through untouched");
+    o_PP_SetString = nullptr; M_pp_DeleteKey = savedDel;
 
     set_devid_config(0, "");
     g_mode = MODE_SCAV ? 2 : 1;

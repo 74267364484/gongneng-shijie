@@ -128,3 +128,41 @@
 
 ## 离线验证（v1.0.3）
 四种构建全部 0 失败：**菜单英文 50/50、菜单汉化 58/58、纯清道夫英文 47/47、纯清道夫汉化 55/55**。新增断言覆盖：God 不硬写 health/dead、只挡 dmgType=1/5 放行 dmgType=0、drown 自伤包保持 15 不被 OneHit 放大、自定义短假 ID 确定性补齐 32 且长串原样发、AutoRescue 3 秒宽限后拉回安全地面、开关默认值符合预期。
+
+
+## v1.0.4 重要纠正与修复（基于用户实测反馈重新反汇编）
+
+### 1. 纠正“封禁是 IP 级”的错误推断：实为本地 PlayerPrefs["ImHakar"]
+- 用户实测“删除重下封禁消失、能照常进”。复查反汇编证实用户判断正确：
+  - `MenuControl.Start`（`0x11f01e8`–`0x11f06c0`）在主菜单本地读取 `PlayerPrefs`：
+    - 若 `PlayerPrefs["ErrorReason"]`（`0x11f0264` 读取）小写后包含 `"banned"`，则执行 `DateTime.Today.AddDays(4)` 并 `ToShortDateString` 写入 **`PlayerPrefs.SetString("ImHakar", ...)`**（`0x11f0318`，封 4 天）并立即对 `onlinePanelButton`（字段偏移 `0x50`）调用 `Selectable.set_interactable(false)`。
+    - 随后（`0x11f03ac`–`0x11f0474`）若 `HasKey("ImHakar")` 且到期日期减 `Today` 的 `TotalDays > 0`，显示 `"Unfortunately you've been <color=red>banned</color> and you can't access the online tab for ... days"` 并把 `onlinePanelButton` 置灰禁用。
+  - 因此这是**纯客户端本地存档封禁**（卸载/清数据重装清空 `PlayerPrefs` 立即解封），与服务端 IP 无关。且只删 `ImHakar` 不清 `ErrorReason` 会被重新写入，故需拦截写入本身。
+- 修复（四版默认启用）：
+  - hook `PlayerPrefs.SetString`（RVA `0x25bcd2c`）：当 key 为 `"ImHakar"` 时拦截不写入并 `DeleteKey("ImHakar")`。
+  - hook `MenuControl.Start`（`0x11ee0c4`）：调用原函数前先 `PlayerPrefs.DeleteKey("ImHakar")`，使原生 `Start` 不进入封禁分支。
+  - 在 `EventSystem.Update` 主线程每 2 秒执行 `clear_local_ban_and_restore_online()`：清 `ImHakar` 并通过 `Resources.FindObjectsOfTypeAll(typeof(MenuControl))` 找到 `onlinePanelButton` 调用 `Selectable.set_interactable(true)`（RVA `0x27cdcb0`）恢复点亮——装后无需卸载或重进游戏即可恢复在线入口。
+
+### 2. 假设备 ID 前移到网络连接认证阶段并保持一致
+- 新发现：客户端在连接认证时由 `DeviceAuthenticator.OnClientAuthenticate`（`0x1ca3db4`，`Mirror.Authenticators` 命名空间）发送 `AuthRequestMessage.clientDeviceID`（值为 `SystemInfo.deviceUniqueIdentifier`，当且仅当其等于 `"n/a"` 时才从 `PlayerPrefs["deviceUniqueIdentifier"]` 读取兜底 GUID），服务端存入连接对象 `conn+0x18`。这比进对局后的 `CmdSyncPlayersData` 早得多。
+- 修复：新增 hook `SystemInfo.get_deviceUniqueIdentifier`（RVA `0x25c7d68`）与 `DeviceAuthenticator.OnClientAuthenticate`（RVA `0x1ca3db4`）：
+  - 开启随机假 ID 时，每次连接认证前刷新生成新 32 位 hex 随机串存入 `g_shared_fake_id`，认证包与后续 `CmdSyncPlayersData`（服务端写入 `PlayerControl.deviceID` 供心跳校验）统一返回同一个假 ID；同连接内稳定。
+  - 自定义假 ID 实时按最新输入计算（短于 24 字符确定性补齐到 32 位，空/非法回退稳定随机 32 hex，24~64 原样发），任何时刻修改立即生效。默认仍为关闭（不开启时 `get_deviceUniqueIdentifier` 与 `CmdSyncPlayersData` 原样透传）。
+
+### 3. 单机地图也会掉出地图的根因与修复
+- 反汇编确认的状态机：
+  - `PlayerControl.ready` 字段位于 `+0x78`（`safeToDeploy` 位于 `+0x79`，`spawnPos` 位于 `+0x1cc`）。`ready==false`（未部署/死亡等待重生）时，`SceneControl` 隐藏角色模型、启用 FlyCam，并把角色 `transform.position` 设为 **`Vector3.upVector * 999.0 = (0, +999, 0)`（高空待命隐藏点）**（`Vector3` 静态块 `upVector` 在 `+0x18`，乘常量 `999.0` @ `0x67e788`，由 `0x1227fe8` `set_position` 执行）。
+  - 全 so 唯一把 `ready` 置 true 的位置在 `Respawn` 协程 `0x123452c`：协程只有在 `safeToDeploy` 为 true（若 false 则调 `SafeToDeploy(spawnPos)` 检测，不安全打印 `"not safe to deploy switching position.."` 换点）后才执行 `0x12342ac Transform.set_position(spawnPos)` 落地并设 `ready=1`。
+  - 出界自救伤害：联机时 `UserCode_CmdHeartBeat`（`0x122fd40`–`0x122fdc8`）在 `ready==true` 且 `y < -5.0` 或 `y > 1010.0`（常量 `1010.0` @ `0x67e70c`）时发 `dmg=100, dmgType=0, _data="world"` 的 `RpcDamageEntities` 让玩家摔死重生；水下另有 `drown`（`dmgType=0, dmg=15`）。**单机地图不走网络服务端心跳，无此 `"world"` 出界扣血保护。**
+- 根因：旧版菜单默认开加速 `F_SPEED`、滑步 `F_SLIDE`（每物理帧把水平速度乘 1.1 至 20 m/s，易隧穿地形缝隙）、无限跳 `F_INFJUMP`（`IsGrounded` 短路返回 true 跳过原生地面射线更新，污染 `grounded` 字段 `+0xad`），以及无敌 `F_GOD` 拦截了 `dmgType=0` 的 `"world"`/`"drown"` 自救伤害，加上 `F_SKIPDEPLOY` 每帧强写 `safeToDeploy=1` 让 `Respawn` 跳过安全落点检查。一旦在单机里穿模掉出地形便无机制救回。
+- 修复：
+  1. **默认关闭一切改变移动物理的开关**：`F_SPEED`、`F_SLIDE`、`F_INFJUMP` 默认改为关（其余危险移动项早已默认关），默认状态下角色移动物理与官方原版完全一致；并对 SharedPreferences 做一次性迁移（键 `gnsj_mig_v104_done` 不存在时清理旧的移动类开关存档并写回 false，之后用户手动开启的选择正常永久记忆）。
+  2. `h_PC_IsGrounded` 改为**先调原函数 `o_PC_IsGrounded`** 让它正常更新内部 `grounded` 字段，仅在原函数返回 false 且无限跳开关开启时返回 true。
+  3. `F_GOD` 维持只拦子弹（dmgType=1）与爆炸（2..5），放行 `dmgType=0` 环境自救伤害，绝不硬写 `health/dead`。
+  4. `h_PC_RpcRespawn` 改为纯透传（删除原先在协程未落地时读取当前坐标写覆盖的逻辑——且旧 `g_respawn_override_pos` 实际为死变量未被读取）。
+  5. `F_CUSTRES`（自定义复活点）与 `F_AIRRES`（空中复活）改为在原生 `ready` 从 `0->1` 上升沿（即原生协程已完成落地）后触发一次 `teleport_local`，绝不写 `choosenSpawnPos`、绝不捕获待命点坐标，且两者默认关。
+  6. `AutoRescue`（默认开）重写：绑定 `local_player` 实例指针（`s_safe_owner`，换地图/新对局对象改变立即清空旧缓存，杜绝跨地图拉旧坐标）；仅在 `ready==1` 且原生 `IsGrounded` 站稳且不低于上次安全点 25 米时采样；触发条件为 `ready==1`、比最后安全地面低 40 米以上且连续 2.2 秒未踩到地面（再过 0.5 秒宽限，总约 2.7 秒）时拉回安全地面 +2m 并清零速度恢复重力。
+
+## 离线验证（v1.0.4）
+- 非测试真机编译 `gongneng.cpp` 通过；4 种构建在真实 `libil2cpp.so` 上 DobbyHook 全部 0 失败安装。
+- 集成测试 4 种配置全部 0 失败：**菜单英文 59/59、菜单汉化 67/67、纯清道夫英文 55/55、纯清道夫汉化 63/63**（含 `ImHakar` 删除与 `SetString` 拦截单测、纯透传重生、ready 上升沿自定义/空中复活、新版 AutoRescue 2.2s 判定与跨实例重置、假 ID 认证共享一致性与自定义实时响应测试）。
