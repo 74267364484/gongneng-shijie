@@ -761,6 +761,7 @@ static bool find_aim_target(Vec3& outWorldPos, Vec3& outDirFromCam, void* shootO
 
 // ---------------- 清道夫技能状态 ----------------
 static std::atomic<int> g_scav_target_idx{0};      // 当前选中的候选索引（对 targets 列表）
+static std::atomic<uint32_t> g_scav_sel_netid{0}; // HP/ID 表中勾选的指定玩家 netId（0=未指定；单体模式下严格锁定此人）
 static std::atomic<int> g_scav_scope{0};           // 0=单体目标, 1=全体敌人, 2=全体玩家
 static std::atomic<bool> g_scav_auto{false};       // 自动连续打击
 static std::vector<std::pair<std::string, float>> g_scav_target_names; // <labelWithDist, dist> 按距离升序
@@ -817,6 +818,32 @@ static void scav_fire_once() {
     if (players.empty()) return;
 
     if (scope == 0) {
+        uint32_t selNid = g_scav_sel_netid.load();
+        if (selNid != 0) {
+            // 用户在 HP/ID 表明确勾选了谁：严格按 netId 只打他；找不到或已阵亡宁可停火也绝不回退误伤其他人
+            void* target = nullptr;
+            each_dict(dict_players(), [&](void* k, void* v) -> bool {
+                if (!valid_obj(v) || v == me) return true;
+                if (get_netid(v) == selNid) { target = v; return false; }
+                return true;
+            });
+            if (!target) {
+                static long long s_lastSelMissLog = 0;
+                long long tn = now_ms();
+                if (tn - s_lastSelMissLog > 2000) { s_lastSelMissLog = tn; logf("Scav selected netId=%u not in players dict; hold fire (never hit others)", selNid); }
+                return;
+            }
+            int hp = (O_pc_health >= 0) ? rf<int>(target, O_pc_health) : 100;
+            uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(target, O_pc_dead) : 0;
+            if (deadB || hp <= 0) {
+                static long long s_lastSelDeadLog = 0;
+                long long tn = now_ms();
+                if (tn - s_lastSelDeadLog > 2000) { s_lastSelDeadLog = tn; logf("Scav selected netId=%u dead/respawning (hp=%d); hold fire", selNid, hp); }
+                return;
+            }
+            scav_upsert_and_fire_once(target, selNid);
+            return;
+        }
         std::sort(players.begin(), players.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
         int want = g_scav_target_idx.load();
         want = ((want % (int)players.size()) + (int)players.size()) % (int)players.size();
@@ -906,6 +933,34 @@ static void scav_stop_all_jobs_soon() {
     }
 }
 
+// ---------------- 玩家 HP/ID 列表勾选（只在 Unity 主线程改 g_scav_jobs；UI 线程通过动作队列触发） ----------------
+static void clear_scav_selection_main() {
+    uint32_t old = g_scav_sel_netid.exchange(0);
+    logf("Scav selection cleared (was netId=%u, back to nearest/index target)", old);
+}
+
+static void apply_scav_selection_main(uint32_t netId) {
+    if (netId == 0) { clear_scav_selection_main(); return; }
+    uint32_t cur = g_scav_sel_netid.load();
+    if (cur == netId) {
+        // 再次点击已勾选的那一行 = 取消勾选，并立刻停掉该人的残留打击任务
+        g_scav_sel_netid.store(0);
+        for (auto it = g_scav_jobs.begin(); it != g_scav_jobs.end();) {
+            if (it->netId == netId) it = g_scav_jobs.erase(it); else ++it;
+        }
+        logf("Scav selection toggled OFF for netId=%u", netId);
+        return;
+    }
+    g_scav_sel_netid.store(netId);
+    g_scav_scope.store(0); // 勾选具体人时自动回到单体模式，避免误触群体抹杀
+    g_scav_target_idx.store(0);
+    // 清理其它人的旧打击/强压任务：即使“连击”开着，也立刻改成只打新勾选的人
+    for (auto it = g_scav_jobs.begin(); it != g_scav_jobs.end();) {
+        if (it->netId != netId) it = g_scav_jobs.erase(it); else ++it;
+    }
+    logf("Scav target selected in HP/ID table: netId=%u (strict single netId, old other jobs cleared)", netId);
+}
+
 // ---------------- ESP 快照 ----------------
 struct EspEnt {
     float type = 1, hx = 0, hy = 0, fx = 0, fy = 0, hpR = 1, dist = 0;
@@ -921,6 +976,22 @@ struct EspSnap {
 };
 static EspSnap g_esp_snap;
 static pthread_mutex_t g_esp_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+// 玩家 HP/ID 表快照（UI 列表用；绝不转成世界坐标方框/骨骼等透视绘制）
+struct ScavRosterEnt {
+    uint32_t netId = 0;
+    int hp = 0;
+    int dead = 0;
+    float dist = 0;
+    float bearDeg = 0; // 相对镜头水平朝向的偏角（-180..180，正数=在镜头右侧，负数=左侧；无镜头时为世界方位角）
+    int teamRel = 0;   // 1=队友, 0=敌方/未知
+    int selected = 0;
+    int jobState = 0;  // bit0=有进行中的抹杀任务, bit1=锁血强压中
+    float dy = 0;      // 目标相对我的高度差（米，正值=在我上方，飞行高度一目了然）
+    std::string name;  // 昵称 _playerID
+};
+static std::vector<ScavRosterEnt> g_scav_roster_snap; // 受 g_esp_mtx 保护
+static std::atomic<int> g_scav_self_hp{-1};
 
 static bool w2s(void* cam, Vec3 world, float& sx, float& sy, float sh) {
     if (!M_cam_w2s.ptr) return false;
@@ -946,10 +1017,69 @@ static void update_scav_target_names_locked() {
     pthread_mutex_unlock(&g_esp_mtx);
 }
 
+static void update_scav_roster_snapshot() {
+    std::vector<ScavRosterEnt> out;
+    int selfHp = -1;
+    void* me = local_player();
+    Vec3 myPos = me ? obj_pos(me) : Vec3{0,0,0};
+    if (me && O_pc_health >= 0) selfHp = rf<int>(me, O_pc_health);
+
+    float camYaw = 0.0f; bool hasCamYaw = false;
+    void* cam = local_cam();
+    if (cam && M_tr_fwd.ptr) {
+        void* tr = get_transform(cam);
+        if (tr) {
+            Vec3 f = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi);
+            if (f.x*f.x + f.z*f.z > 1e-6f) { camYaw = atan2f(f.x, f.z) * (180.0f / 3.14159265f); hasCamYaw = true; }
+        }
+    }
+
+    each_dict(dict_players(), [&](void* k, void* v) -> bool {
+        if (!valid_obj(v) || v == me) return true;
+        if (out.size() >= 64) return false;
+        uint32_t nid = get_netid(v);
+        if (!nid) return true;
+        ScavRosterEnt e;
+        e.netId = nid;
+        e.hp = (O_pc_health >= 0) ? rf<int>(v, O_pc_health) : 0;
+        uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(v, O_pc_dead) : 0;
+        float respT = (O_pc_respT >= 0) ? rf<float>(v, O_pc_respT) : 0.0f;
+        e.dead = (deadB || e.hp <= 0 || respT > 0.05f) ? 1 : 0;
+        Vec3 p = obj_pos(v);
+        float dx = p.x - myPos.x, dz = p.z - myPos.z;
+        e.dy = p.y - myPos.y;
+        e.dist = sqrtf(dx*dx + dz*dz);
+        if (e.dist > 1e-3f) {
+            float targetYaw = atan2f(dx, dz) * (180.0f / 3.14159265f);
+            float rel = hasCamYaw ? (targetYaw - camYaw) : targetYaw;
+            while (rel > 180.0f) rel -= 360.0f;
+            while (rel < -180.0f) rel += 360.0f;
+            e.bearDeg = rel;
+        }
+        e.teamRel = (me && same_team(me, v)) ? 1 : 0;
+        e.selected = (g_scav_sel_netid.load() == nid) ? 1 : 0;
+        std::string pid = u16_to_utf8(rf<void*>(v, O_pc_pid), 64);
+        std::string gn = obj_go_name(v);
+        e.name = !pid.empty() ? pid : (!gn.empty() ? gn : ("Player" + std::to_string(nid)));
+        for (auto& j : g_scav_jobs) {
+            if (j.netId == nid) { e.jobState |= 1; if (j.inLockMode) e.jobState |= 2; }
+        }
+        out.push_back(e);
+        return true;
+    });
+    // 按当局固定 netId 升序排列：飞得再快距离怎么变，行位置也不会乱跳导致误点别人
+    std::sort(out.begin(), out.end(), [](const ScavRosterEnt& a, const ScavRosterEnt& b) { return a.netId < b.netId; });
+    g_scav_self_hp.store(selfHp, std::memory_order_relaxed);
+    pthread_mutex_lock(&g_esp_mtx);
+    g_scav_roster_snap.swap(out);
+    pthread_mutex_unlock(&g_esp_mtx);
+}
+
 static void build_esp_snapshot() {
     EspSnap tmp;
     memset(&tmp, 0, sizeof(tmp));
     update_scav_target_names_locked();
+    if (g_mode == 2) update_scav_roster_snapshot();
     bool espOn = (g_mode == 2) ? false : g_on[F_ESP].load();
     bool wantEspInScav = false;
     if (!espOn && !wantEspInScav) {
@@ -3005,6 +3135,14 @@ static void h_EventSystemUpdate(void* self, const void* m) {
     for (int guard = 0; guard < 32; guard++) {
         int a = pop_action();
         if (!a) break;
+        if (a == -100) {
+            clear_scav_selection_main(); // 表头“取消勾选”按钮
+            continue;
+        }
+        if (a <= -1001) {
+            apply_scav_selection_main((uint32_t)(-a - 1000)); // 表行勾选：编码 -(netId + 1000)
+            continue;
+        }
         if (a == 9006) {
             request_online_refresh_main(); // 悬浮“解封/刷新联机”按钮 -> 已在 Unity 主线程执行
             continue;
@@ -3012,8 +3150,12 @@ static void h_EventSystemUpdate(void* self, const void* m) {
         if (a >= 9001 && a <= 9004) {
             int sub = a - 9000;
             if (sub == 1) { g_last_scav_fire = now_ms(); scav_fire_once(); }
-            else if (sub == 2) { g_scav_target_idx.fetch_add(1); }
-            else if (sub == 3) { g_scav_scope.store((g_scav_scope.load() + 1) % 3); }
+            else if (sub == 2) { clear_scav_selection_main(); g_scav_scope.store(0); g_scav_target_idx.fetch_add(1); }
+            else if (sub == 3) {
+                int ns = (g_scav_scope.load() + 1) % 3;
+                g_scav_scope.store(ns);
+                if (ns != 0) clear_scav_selection_main();
+            }
             else if (sub == 4) {
                 bool nv = !g_scav_auto.load();
                 g_scav_auto.store(nv);
@@ -3188,6 +3330,28 @@ static std::string compute_target_label() {
     int scope = g_scav_scope.load();
     if (g_mode == 2) {
         if (scope == 0) {
+            uint32_t selNid = g_scav_sel_netid.load();
+            if (selNid != 0) {
+                std::string out = MENU_ZH ? "已选:" : "Sel:";
+                bool found = false;
+                pthread_mutex_lock(&g_esp_mtx);
+                for (auto& e : g_scav_roster_snap) {
+                    if (e.netId == selNid) {
+                        char nb[128];
+                        snprintf(nb, sizeof(nb), "%s#%u HP:%d", e.name.c_str(), e.netId, e.hp);
+                        out += nb;
+                        if (e.jobState & 2) out += (MENU_ZH ? " 强压" : " LOCK");
+                        found = true;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&g_esp_mtx);
+                if (!found) {
+                    char nb[64]; snprintf(nb, sizeof(nb), "#%u (%s)", selNid, MENU_ZH ? "离场/重生" : "gone");
+                    out += nb;
+                }
+                return out;
+            }
             std::string name = MENU_ZH ? "无其它玩家" : "No target";
             pthread_mutex_lock(&g_esp_mtx);
             size_t cnt = g_scav_target_names.size();
@@ -3259,6 +3423,54 @@ extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeFillEsp(JNIEnv*
 }
 extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeScavAction(JNIEnv*, jclass, jint action) {
     push_action(9000 + (int)action);
+}
+// 玩家 HP/ID 表 JNI（Android UI 线程安全：只读主线程快照或压动作队列，不触碰 Unity/IL2CPP 对象）
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeFillRoster(JNIEnv* env, jclass, jfloatArray nums, jobjectArray names) {
+    constexpr int STRIDE = 10;
+    static thread_local float rbuf[64 * STRIDE];
+    memset(rbuf, 0, sizeof(rbuf));
+    std::vector<std::string> lbls;
+    int n = 0;
+    pthread_mutex_lock(&g_esp_mtx);
+    n = (int)g_scav_roster_snap.size();
+    if (n > 64) n = 64;
+    for (int i = 0; i < n; i++) {
+        const ScavRosterEnt& e = g_scav_roster_snap[i];
+        int b = i * STRIDE;
+        rbuf[b + 0] = (float)e.netId;
+        rbuf[b + 1] = (float)e.hp;
+        rbuf[b + 2] = (float)e.dead;
+        rbuf[b + 3] = e.dist;
+        rbuf[b + 4] = e.bearDeg;
+        rbuf[b + 5] = (float)e.teamRel;
+        rbuf[b + 6] = (float)e.selected;
+        rbuf[b + 7] = (float)e.jobState;
+        rbuf[b + 8] = e.dy;
+        rbuf[b + 9] = 0.0f;
+        lbls.push_back(e.name);
+    }
+    pthread_mutex_unlock(&g_esp_mtx);
+    if (nums && env && env->GetArrayLength(nums) >= n * STRIDE) {
+        env->SetFloatArrayRegion(nums, 0, n * STRIDE, rbuf);
+    }
+    if (names && env) {
+        for (int i = 0; i < n; i++) {
+            jstring js = env->NewStringUTF(lbls[i].c_str());
+            env->SetObjectArrayElement(names, i, js);
+            env->DeleteLocalRef(js);
+        }
+    }
+    return (jint)n;
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeGetSelfHp(JNIEnv*, jclass) {
+    return (jint)g_scav_self_hp.load(std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSelectScavTarget(JNIEnv*, jclass, jint netId) {
+    if (netId <= 0 || netId > 1000000000) return;
+    push_action(-((int)netId + 1000)); // 负数动作码不会与任何正数按钮/技能动作冲突
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeClearScavTarget(JNIEnv*, jclass) {
+    push_action(-100);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnlineRefresh(JNIEnv*, jclass) {
     // 任意线程调用安全：只压动作队列，由 Unity 主线程 EventSystem.Update 消费执行

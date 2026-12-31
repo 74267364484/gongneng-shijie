@@ -836,6 +836,97 @@ try {
     o_PP_SetString = nullptr; M_pp_DeleteKey = savedDel; M_pp_HasKey = savedHas; M_pp_GetString = savedGet;
     s_mock_pp_strings.clear();
 
+    // ---- Scav HP/ID table roster snapshot + selected netId strict obliterate tests ----
+    {
+        Vec3 savedMeP = get_mock_pos(me), savedAlP = get_mock_pos(pAlly), savedE1P = get_mock_pos(pE1), savedE2P = get_mock_pos(pE2);
+        int savedMeHp = rf<int>(me, O_pc_health), savedAlHp = rf<int>(pAlly, O_pc_health), savedE1Hp = rf<int>(pE1, O_pc_health), savedE2Hp = rf<int>(pE2, O_pc_health);
+        int savedMode = g_mode;
+
+        g_mode = 2;
+        set_mock_pos(me, {0,0,0}); wf<int>(me, O_pc_health, 90);
+        set_mock_pos(pAlly, {10,0,10}); wf<int>(pAlly, O_pc_health, 80); wf<uint8_t>(pAlly, O_pc_dead, 0); wf<float>(pAlly, O_pc_respT, 0.0f);
+        set_mock_pos(pE1, {5,0,40}); wf<int>(pE1, O_pc_health, 65); wf<uint8_t>(pE1, O_pc_dead, 0); wf<float>(pE1, O_pc_respT, 0.0f);
+        set_mock_pos(pE2, {200,30,0}); wf<int>(pE2, O_pc_health, 100); wf<uint8_t>(pE2, O_pc_dead, 0); wf<float>(pE2, O_pc_respT, 0.0f);
+
+        g_scav_sel_netid.store(0); g_scav_scope.store(0); g_scav_auto.store(false); g_scav_jobs.clear();
+        build_esp_snapshot(); // 主线程快照入口，内部会调用 update_scav_roster_snapshot()
+        CHECK(g_esp_snap.count == 0, "Scav HP/ID table does NOT create world-space ESP boxes/lines (g_esp_snap.count stays 0)");
+        CHECK(g_scav_roster_snap.size() == 3, "Scav roster snapshot lists all 3 non-local players (excludes self)");
+        bool sortedByNetId = g_scav_roster_snap.size() == 3 && g_scav_roster_snap[0].netId == 1002 && g_scav_roster_snap[1].netId == 1003 && g_scav_roster_snap[2].netId == 1004;
+        CHECK(sortedByNetId, "Scav roster is stably sorted by netId (1002,1003,1004) so fast-flying targets never shift rows");
+        CHECK(g_scav_self_hp.load() == 90, "Scav roster self HP tracked (selfHp==90)");
+
+        bool foundE2Info = false, foundAllyInfo = false;
+        for (auto& e : g_scav_roster_snap) {
+            if (e.netId == 1004) foundE2Info = (e.hp == 100 && e.teamRel == 0 && fabsf(e.dist - 200.0f) < 0.5f && fabsf(e.bearDeg - 90.0f) < 1.0f && fabsf(e.dy - 30.0f) < 0.5f);
+            if (e.netId == 1002) foundAllyInfo = (e.hp == 80 && e.teamRel == 1);
+        }
+        CHECK(foundE2Info && foundAllyInfo, "Roster entries carry HP, teamRel(ally vs enemy), distance, relative camera bearing(+90 right) and altitude delta(dy=+30)");
+
+        // Select netId 1003 -> scav_fire_once hits ONLY netId 1003
+        apply_scav_selection_main(1003);
+        CHECK(g_scav_sel_netid.load() == 1003 && g_scav_scope.load() == 0, "Tapping row selects exact netId=1003 and forces single-target scope");
+        g_scav_jobs.clear(); g_cmds.clear();
+        wf<int>(pE1, O_pc_health, 65); wf<uint8_t>(pE1, O_pc_dead, 0);
+        scav_fire_once();
+        bool onlyE1 = !g_cmds.empty(); for (auto& c : g_cmds) if (c.target != 1003 || c.t != 0) onlyE1 = false;
+        CHECK(onlyE1, "Selected-target obliterate sends pure dmgType=0 packets ONLY to chosen netId 1003 (never to others)");
+
+        // Dead chosen target -> hold fire, never fall back to killing neighbors/friends
+        g_scav_jobs.clear(); g_cmds.clear();
+        wf<int>(pE1, O_pc_health, 0); wf<uint8_t>(pE1, O_pc_dead, 1);
+        wf<int>(pAlly, O_pc_health, 80); wf<uint8_t>(pAlly, O_pc_dead, 0);
+        wf<int>(pE2, O_pc_health, 100); wf<uint8_t>(pE2, O_pc_dead, 0);
+        scav_fire_once();
+        CHECK(g_cmds.empty(), "When chosen target is dead, scav holds fire (zero packets) instead of falling back to other players");
+        wf<int>(pE1, O_pc_health, 65); wf<uint8_t>(pE1, O_pc_dead, 0);
+
+        // Offline chosen netId -> hold fire
+        apply_scav_selection_main(888888);
+        g_cmds.clear(); scav_fire_once();
+        CHECK(g_cmds.empty(), "When chosen netId leaves map, scav holds fire and never hits others");
+
+        // Switching selection erases previous target's lingering jobs even with auto loop enabled
+        wf<int>(pAlly, O_pc_health, 100); wf<uint8_t>(pAlly, O_pc_dead, 0);
+        apply_scav_selection_main(1002);
+        g_scav_jobs.clear(); g_scav_auto.store(true);
+        scav_fire_once();
+        bool hasJob1002 = false; for (auto& j : g_scav_jobs) if (j.netId == 1002) hasJob1002 = true;
+        apply_scav_selection_main(1004);
+        bool anyJob1002 = false; for (auto& j : g_scav_jobs) if (j.netId == 1002) anyJob1002 = true;
+        CHECK(hasJob1002 && !anyJob1002 && g_scav_sel_netid.load() == 1004 && g_scav_auto.load(),
+              "Switching selected target immediately clears old target jobs while keeping auto-loop mode intact");
+
+        // Toggle off by tapping same row again
+        apply_scav_selection_main(1004);
+        CHECK(g_scav_sel_netid.load() == 0, "Tapping the already-selected row toggles selection OFF");
+
+        // Target label shows selected name/netId/HP
+        apply_scav_selection_main(1002);
+        wf<int>(pAlly, O_pc_health, 80); wf<uint8_t>(pAlly, O_pc_dead, 0);
+        update_scav_roster_snapshot();
+        std::string selLbl = compute_target_label();
+        CHECK(selLbl.find("AllyNick") != std::string::npos && selLbl.find("1002") != std::string::npos && selLbl.find("HP:80") != std::string::npos,
+              "Target label displays selected nickname, netId and live HP");
+
+        // JNI enqueue encoding (thread-safe negative action codes)
+        while (pop_action()) {}
+        Java_com_gnsj_GnsjBridge_nativeSelectScavTarget(nullptr, nullptr, 1003);
+        int encodedAct = pop_action();
+        CHECK(encodedAct < 0 && (uint32_t)(-encodedAct - 1000) == 1003u, "nativeSelectScavTarget JNI encodes netId into negative queue action safely");
+        Java_com_gnsj_GnsjBridge_nativeClearScavTarget(nullptr, nullptr);
+        CHECK(pop_action() == -100, "nativeClearScavTarget JNI enqueues clear-selection code -100");
+
+        // Cleanup and restore world mocks
+        while (pop_action()) {}
+        g_scav_sel_netid.store(0); g_scav_scope.store(0); g_scav_auto.store(false); g_scav_jobs.clear();
+        set_mock_pos(me, savedMeP); wf<int>(me, O_pc_health, savedMeHp);
+        set_mock_pos(pAlly, savedAlP); wf<int>(pAlly, O_pc_health, savedAlHp); wf<uint8_t>(pAlly, O_pc_dead, 0);
+        set_mock_pos(pE1, savedE1P); wf<int>(pE1, O_pc_health, savedE1Hp); wf<uint8_t>(pE1, O_pc_dead, 0);
+        set_mock_pos(pE2, savedE2P); wf<int>(pE2, O_pc_health, savedE2Hp); wf<uint8_t>(pE2, O_pc_dead, 0);
+        g_mode = savedMode;
+    }
+
     set_devid_config(0, "");
     g_mode = MODE_SCAV ? 2 : 1;
 } catch (...) { printf("EXC caught in block 11\n"); }

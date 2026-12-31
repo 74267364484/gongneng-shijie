@@ -34,7 +34,7 @@
         }
     .end annotation
 
-    .line 236
+    .line 396
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView$1$1;->this$1:Lcom/gnsj/GnsjBridge$OverlayView$1;
 
     iput-object p2, p0, Lcom/gnsj/GnsjBridge$OverlayView$1$1;->val$et:Landroid/widget/EditText;
@@ -51,7 +51,7 @@
 .method public onClick(Landroid/content/DialogInterface;I)V
     .locals 0
 
-    .line 239
+    .line 399
     :try_start_0
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView$1$1;->val$et:Landroid/widget/EditText;
 
@@ -80,7 +80,7 @@
     :cond_0
     const-string p1, ""
 
-    .line 240
+    .line 400
     :goto_0
     invoke-virtual {p1}, Ljava/lang/String;->length()I
 
@@ -96,24 +96,24 @@
     const/4 p2, 0x0
 
     :goto_1
-    invoke-static {p2, p1}, Lcom/gnsj/GnsjBridge;->access$800(ILjava/lang/String;)V
+    invoke-static {p2, p1}, Lcom/gnsj/GnsjBridge;->access$1000(ILjava/lang/String;)V
 
-    .line 241
+    .line 401
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView$1$1;->val$a:Landroid/app/Activity;
 
-    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$500(Landroid/content/Context;)V
+    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$700(Landroid/content/Context;)V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
     goto :goto_2
 
-    .line 242
+    .line 402
     :catchall_0
     move-exception p1
 
     :goto_2
     nop
 
-    .line 243
+    .line 403
     return-void
 .end method

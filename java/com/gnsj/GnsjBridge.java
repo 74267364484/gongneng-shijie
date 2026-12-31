@@ -24,6 +24,10 @@ public class GnsjBridge {
     private static native int nativeFillEsp(float[] arr, String[] labels);
     private static native void nativeScavAction(int action);
     private static native void nativeOnlineRefresh();
+    private static native int nativeFillRoster(float[] nums, String[] names);
+    private static native int nativeGetSelfHp();
+    private static native void nativeSelectScavTarget(int netId);
+    private static native void nativeClearScavTarget();
     private static native String nativeGetBtnTitle();
     private static native String nativeGetTargetLabel();
     private static native String nativeGetModeLabel();
@@ -116,6 +120,31 @@ public class GnsjBridge {
         private final RectF rDevRnd = new RectF();
         private final RectF rDevCus = new RectF();
         private final RectF rRefresh = new RectF();
+
+        // 玩家 HP/ID 表状态（只读 native 快照，翻页在本地即时完成）
+        private static final int R_STRIDE = 10;
+        private static final int R_MAX = 64;
+        private final float[] rBuf = new float[R_MAX * R_STRIDE];
+        private final String[] rNames = new String[R_MAX];
+        private int rCount = 0;
+        private int rSelfHp = -1;
+        private long rLastFetch = 0L;
+        private boolean rosterOpen = true;
+        private int rPage = 0;
+        private int rK = 6;
+        private float rRowsTop = 0f, rRowsBottom = 0f;
+        private float rowDownX = -1f, rowDownY = -1f;
+        private final RectF rRosterBg = new RectF();
+        private final RectF rRosterHdr = new RectF();
+        private final RectF rSelfBox = new RectF();
+        private final RectF rClearSel = new RectF();
+        private final RectF rPagePrev = new RectF();
+        private final RectF rPageNext = new RectF();
+        private final RectF rPageInfo = new RectF();
+        private final RectF[] rRowRects = new RectF[] {
+            new RectF(), new RectF(), new RectF(), new RectF(),
+            new RectF(), new RectF(), new RectF(), new RectF()
+        };
         private final RectF rTmp = new RectF();
 
         public OverlayView(Context ctx, int m) {
@@ -169,11 +198,61 @@ public class GnsjBridge {
             rDevCus.set(128 * dp, 173 * dp, 240 * dp, 201 * dp);
             if (mode == 2) {
                 rRefresh.set(12 * dp, 207 * dp, 240 * dp, 235 * dp);
+                layoutRoster();
             } else {
                 float wPx = getWidth();
                 float right = (wPx > 0 ? wPx : 1080 * dp) - 12 * dp;
                 rRefresh.set(right - 120 * dp, 40 * dp, right, 68 * dp);
             }
+        }
+
+        private void layoutRoster() {
+            float wPx = getWidth();
+            float hPx = getHeight();
+            if (wPx <= 0) wPx = 1080 * dp;
+            if (hPx <= 0) hPx = 393 * dp;
+            float panelW = 318f * dp;
+            float right = wPx - 10f * dp;
+            float left = right - panelW;
+            float top = 12f * dp;
+            rRosterHdr.set(left, top, right, top + 29f * dp);
+
+            if (!rosterOpen) {
+                rSelfBox.set(0, 0, 0, 0); rClearSel.set(0, 0, 0, 0);
+                rPagePrev.set(0, 0, 0, 0); rPageNext.set(0, 0, 0, 0); rPageInfo.set(0, 0, 0, 0);
+                for (int i = 0; i < rRowRects.length; i++) rRowRects[i].set(0, 0, 0, 0);
+                rRosterBg.set(left - 3 * dp, top - 3 * dp, right + 3 * dp, rRosterHdr.bottom + 3 * dp);
+                rRowsTop = 0f; rRowsBottom = 0f;
+                return;
+            }
+
+            float y = rRosterHdr.bottom + 4f * dp;
+            float subH = 24f * dp;
+            rSelfBox.set(left + 3 * dp, y, left + 152 * dp, y + subH);
+            rClearSel.set(right - 108 * dp, y, right - 3 * dp, y + subH);
+            y += subH + 4f * dp;
+            rRowsTop = y;
+
+            float rowH = 34f * dp, rowStride = 37f * dp;
+            float footH = 28f * dp;
+            float maxBottom = hPx - 8f * dp;
+            float availRowsH = maxBottom - footH - 5f * dp - rRowsTop;
+            int k = (int) Math.floor(availRowsH / rowStride);
+            if (k < 2) k = 2;
+            if (k > 6) k = 6;
+            rK = k;
+            for (int i = 0; i < rRowRects.length; i++) {
+                if (i < k) rRowRects[i].set(left + 3 * dp, y + i * rowStride, right - 3 * dp, y + i * rowStride + rowH);
+                else rRowRects[i].set(0, 0, 0, 0);
+            }
+            float rowsBottom = y + (k - 1) * rowStride + rowH;
+            rRowsBottom = rowsBottom;
+            float fTop = rowsBottom + 5f * dp;
+            if (fTop + footH > maxBottom) fTop = maxBottom - footH;
+            rPagePrev.set(left + 3 * dp, fTop, left + 82 * dp, fTop + footH - 3 * dp);
+            rPageInfo.set(left + 85 * dp, fTop, right - 85 * dp, fTop + footH - 3 * dp);
+            rPageNext.set(right - 82 * dp, fTop, right - 3 * dp, fTop + footH - 3 * dp);
+            rRosterBg.set(left - 3 * dp, top - 3 * dp, right + 3 * dp, fTop + footH);
         }
 
         @Override
@@ -185,25 +264,89 @@ public class GnsjBridge {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             updateRects();
-            float tx = e.getX(), ty = e.getY();
-            if (rRefresh.contains(tx, ty)) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            float x = e.getX(), y = e.getY();
+            int act = e.getActionMasked();
+
+            // 解封刷新按钮两种模式都可点
+            if (rRefresh.contains(x, y)) {
+                if (act == MotionEvent.ACTION_DOWN) {
                     try {
                         nativeOnlineRefresh();
                         android.widget.Toast.makeText(getContext(), "正在解封并刷新联机，无需进单机…", android.widget.Toast.LENGTH_SHORT).show();
                     } catch (Throwable ignored) {}
                     postInvalidate();
                 }
-                return true; // 吞掉按下及后续抬起/移动事件，避免穿透触发游戏按钮
+                return true;
             }
             if (mode != 2) return false;
-            if (e.getActionMasked() != MotionEvent.ACTION_DOWN) {
-                // 在按钮区域内的后续事件吞掉，避免触发游戏
-                return rTitle.contains(e.getX(), e.getY()) || rTarget.contains(e.getX(), e.getY())
-                        || rMode.contains(e.getX(), e.getY()) || rAuto.contains(e.getX(), e.getY())
-                        || rDevRnd.contains(e.getX(), e.getY()) || rDevCus.contains(e.getX(), e.getY());
+
+            // 右侧玩家 HP/ID 表面板：所有触摸全部吞掉，不穿透到游戏
+            if (rRosterBg.contains(x, y)) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    if (rRosterHdr.contains(x, y)) {
+                        rosterOpen = !rosterOpen;
+                        rowDownX = -1f; rowDownY = -1f;
+                        updateRects();
+                        return true;
+                    }
+                    if (!rosterOpen) return true;
+                    if (rClearSel.contains(x, y)) {
+                        try { nativeClearScavTarget(); } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    if (rPagePrev.contains(x, y)) {
+                        if (rPage > 0) rPage--;
+                        return true;
+                    }
+                    if (rPageNext.contains(x, y)) {
+                        if (rPage < totalPages() - 1) rPage++;
+                        return true;
+                    }
+                    if (rPageInfo.contains(x, y)) {
+                        jumpToSelectedPage();
+                        return true;
+                    }
+                    if (y >= rRowsTop && y <= rRowsBottom) {
+                        rowDownX = x; rowDownY = y;
+                        return true;
+                    }
+                    return true;
+                }
+                if (rowDownY >= 0f) {
+                    if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                        if (act == MotionEvent.ACTION_UP && rosterOpen) {
+                            float dx = x - rowDownX, dy = y - rowDownY;
+                            int pages = totalPages();
+                            if (Math.abs(dy) > 32f * dp && Math.abs(dy) > Math.abs(dx)) {
+                                // 上下滑动翻页：向上滑 -> 下一页，向下滑 -> 上一页
+                                if (dy < 0f && rPage < pages - 1) rPage++;
+                                else if (dy > 0f && rPage > 0) rPage--;
+                            } else if (Math.hypot(dx, dy) < 18f * dp) {
+                                // 轻点某一行：按 netId 勾选/取消勾选
+                                int idx = (int) Math.floor((rowDownY - rRowsTop) / (37f * dp));
+                                int gi = rPage * Math.max(1, rK) + idx;
+                                if (idx >= 0 && idx < rK && gi >= 0 && gi < rCount) {
+                                    int nid = (int) rBuf[gi * R_STRIDE];
+                                    if (nid > 0) {
+                                        try { nativeSelectScavTarget(nid); } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                        }
+                        rowDownX = -1f; rowDownY = -1f;
+                    }
+                }
+                return true;
+            } else if (rowDownY >= 0f) {
+                rowDownX = -1f; rowDownY = -1f;
             }
-            float x = e.getX(), y = e.getY();
+
+            if (act != MotionEvent.ACTION_DOWN) {
+                // 在按钮区域内的后续事件吞掉，避免触发游戏
+                return rTitle.contains(x, y) || rTarget.contains(x, y)
+                        || rMode.contains(x, y) || rAuto.contains(x, y)
+                        || rDevRnd.contains(x, y) || rDevCus.contains(x, y);
+            }
             try {
                 if (rTitle.contains(x, y)) { nativeScavAction(1); return true; }
                 if (rTarget.contains(x, y)) { nativeScavAction(2); return true; }
@@ -213,6 +356,23 @@ public class GnsjBridge {
                 if (rDevCus.contains(x, y)) { showCustomDevDialog(); return true; }
             } catch (Throwable ignored) {}
             return false;
+        }
+
+        private int totalPages() {
+            int k = Math.max(1, rK);
+            return Math.max(1, (rCount + k - 1) / k);
+        }
+
+        private void jumpToSelectedPage() {
+            for (int i = 0; i < rCount && i < R_MAX; i++) {
+                if ((int) rBuf[i * R_STRIDE + 6] != 0) {
+                    rPage = i / Math.max(1, rK);
+                    return;
+                }
+            }
+            try {
+                android.widget.Toast.makeText(getContext(), "当前未勾选玩家，点任意一行即可勾选", android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
         }
 
         private void showCustomDevDialog() {
@@ -258,8 +418,19 @@ public class GnsjBridge {
             } catch (Throwable ignored) {}
         }
 
+        private String fitText(String s, float maxW) {
+            if (s == null) s = "";
+            if (pBtnText.measureText(s) <= maxW) return s;
+            while (s.length() > 1 && pBtnText.measureText(s + "…") > maxW) {
+                s = s.substring(0, s.length() - 1);
+            }
+            return s + "…";
+        }
+
         private void drawCentered(Canvas c, RectF r, String s, float textSizeDp) {
             pBtnText.setTextSize(textSizeDp * dp);
+            pBtnText.setTextAlign(Paint.Align.CENTER);
+            s = fitText(s, r.width() - 10f * dp);
             float ty = r.centerY() - (pBtnText.descent() + pBtnText.ascent()) / 2f;
             c.drawText(s, r.centerX(), ty, pBtnText);
         }
@@ -380,12 +551,155 @@ public class GnsjBridge {
                     String cl = nativeGetDevCusLabel();
                     drawButton(c, rDevCus, 0xD91E2630, 0xFFBA68C8, cl == null ? "" : cl, 10f);
                     drawButton(c, rRefresh, 0xE6156C43, 0xFF80CBC4, "解封并刷新联机", 11.5f);
+                    drawRosterPanel(c);
                 } else {
                     updateRects();
                     drawButton(c, rRefresh, 0xD6156C43, 0xFF80CBC4, "解封/刷新联机", 10.5f);
                 }
             } catch (Throwable ignored) {}
             postInvalidateDelayed(30);
+        }
+
+        private String dirStr(float bear) {
+            float a = Math.abs(bear);
+            if (a < 12f) return "正前";
+            if (a > 168f) return "正后";
+            return (bear > 0f ? "右" : "左") + Math.round(a) + "°";
+        }
+
+        private void drawRosterPanel(Canvas c) {
+            long nowT = System.currentTimeMillis();
+            if (nowT - rLastFetch >= 100 || rLastFetch == 0) {
+                rLastFetch = nowT;
+                try {
+                    rCount = nativeFillRoster(rBuf, rNames);
+                    rSelfHp = nativeGetSelfHp();
+                } catch (Throwable ignored) {}
+            }
+            int pages = totalPages();
+            if (rPage < 0) rPage = 0;
+            if (rPage >= pages) rPage = pages - 1;
+
+            boolean anySel = false;
+            for (int i = 0; i < rCount && i < R_MAX; i++) {
+                if ((int) rBuf[i * R_STRIDE + 6] != 0) { anySel = true; break; }
+            }
+
+            pBtnBg.setColor(0xD9141E26);
+            c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnBg);
+            pBtnStroke.setColor(anySel ? 0xFFFFB74D : 0xFF42A5F5);
+            pBtnStroke.setStrokeWidth(1.8f * dp);
+            c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnStroke);
+
+            String hdr = rosterOpen
+                    ? ("玩家HP/ID表(" + rCount + "人) 点我收起")
+                    : ("玩家HP/ID表(" + rCount + "人) 点我展开");
+            drawButton(c, rRosterHdr, 0xE6153242, anySel ? 0xFFFFB74D : 0xFF4FC3F7, hdr, 11.5f);
+            if (!rosterOpen) return;
+
+            drawButton(c, rSelfBox, 0xCC102A1E, 0xFF66BB6A, "自己HP:" + (rSelfHp < 0 ? "--" : rSelfHp), 10.5f);
+            drawButton(c, rClearSel, 0xCC3A2323, 0xFFFF8A80, "取消勾选", 10f);
+
+            for (int i = 0; i < rK; i++) {
+                int gi = rPage * rK + i;
+                if (gi < 0 || gi >= rCount || gi >= R_MAX) continue;
+                int b = gi * R_STRIDE;
+                int nid = (int) rBuf[b];
+                int hp = (int) rBuf[b + 1];
+                boolean dead = ((int) rBuf[b + 2]) != 0 || hp <= 0;
+                float dist = rBuf[b + 3];
+                float bear = rBuf[b + 4];
+                int team = (int) rBuf[b + 5];
+                boolean sel = ((int) rBuf[b + 6]) != 0;
+                int st = (int) rBuf[b + 7];
+                float dy = rBuf[b + 8];
+                RectF rr = rRowRects[i];
+                if (rr.width() <= 0) continue;
+
+                pBtnBg.setColor(sel ? 0xEE4A3410 : 0xC816222C);
+                c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnBg);
+                pBtnStroke.setColor(sel ? 0xFFFFB74D : 0xFF3B4C59);
+                pBtnStroke.setStrokeWidth((sel ? 2f : 1.1f) * dp);
+                c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnStroke);
+
+                // 左侧单选圈
+                float ccx = rr.left + 13f * dp, ccy = rr.centerY();
+                pBtnStroke.setColor(sel ? 0xFFFFB74D : 0xFF90A4AE);
+                pBtnStroke.setStrokeWidth(1.6f * dp);
+                c.drawCircle(ccx, ccy, 6.5f * dp, pBtnStroke);
+                if (sel) {
+                    pBtnBg.setColor(0xFFFFB74D);
+                    c.drawCircle(ccx, ccy, 3.8f * dp, pBtnBg);
+                }
+
+                float leftTx = rr.left + 25f * dp;
+                float l1y0 = rr.top + 1.5f * dp, l1y1 = rr.top + 15.5f * dp;
+                float l2y0 = rr.top + 17f * dp, l2y1 = rr.top + 32.5f * dp;
+
+                // 第一行左：昵称（按队伍着色） + #netId
+                pBtnText.setTextAlign(Paint.Align.LEFT);
+                pBtnText.setFakeBoldText(true);
+                pBtnText.setTextSize(11.5f * dp);
+                pBtnText.setColor(team == 1 ? 0xFF81C784 : 0xFFFFEBEE);
+                String nm = rNames[gi] == null ? "" : rNames[gi];
+                String shownNm = fitText(nm, 108f * dp);
+                float ty1 = (l1y0 + l1y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                c.drawText(shownNm, leftTx, ty1, pBtnText);
+                float nx = leftTx + pBtnText.measureText(shownNm) + 4f * dp;
+                pBtnText.setTextSize(10.5f * dp);
+                pBtnText.setColor(0xFF80DEEA);
+                float ty1b = (l1y0 + l1y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                c.drawText("#" + nid, nx, ty1b, pBtnText);
+
+                // 第二行左：血条 + HP 数值 + 状态
+                int hpCol = dead ? 0xFF9E9E9E : (hp > 60 ? 0xFF34C759 : (hp > 25 ? 0xFFFFB300 : 0xFFFF3B30));
+                float ratio = dead ? 0f : Math.max(0f, Math.min(1f, hp / 100f));
+                float barL = leftTx, barR = barL + 56f * dp;
+                float barT = rr.top + 21.5f * dp, barB = rr.top + 27.5f * dp;
+                c.drawRect(barL, barT, barR, barB, pHpBg);
+                if (ratio > 0f) {
+                    pHp.setColor(hpCol);
+                    c.drawRect(barL, barT, barL + (barR - barL) * ratio, barB, pHp);
+                }
+                pBtnText.setTextSize(10f * dp);
+                pBtnText.setColor(hpCol);
+                String hpTxt = dead ? "阵亡" : ("HP" + hp);
+                float ty2 = (l2y0 + l2y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                float hpTxX = barR + 5f * dp;
+                c.drawText(hpTxt, hpTxX, ty2, pBtnText);
+                float stX = hpTxX + pBtnText.measureText(hpTxt) + 3f * dp;
+                pBtnText.setTextSize(9.5f * dp);
+                if (sel) {
+                    pBtnText.setColor(0xFFFFD54F);
+                    c.drawText("已选", stX, ty2, pBtnText);
+                } else if ((st & 2) != 0) {
+                    pBtnText.setColor(0xFFFF8A65);
+                    c.drawText("强压", stX, ty2, pBtnText);
+                } else if ((st & 1) != 0) {
+                    pBtnText.setColor(0xFFFFF176);
+                    c.drawText("打击", stX, ty2, pBtnText);
+                }
+
+                // 右侧：距离+方位（找人定位），下方队伍+高低差
+                pBtnText.setTextAlign(Paint.Align.RIGHT);
+                pBtnText.setTextSize(10.5f * dp);
+                pBtnText.setColor(0xFFFFE082);
+                String locTxt = Math.round(dist) + "m " + dirStr(bear);
+                c.drawText(locTxt, rr.right - 6f * dp, ty1b, pBtnText);
+
+                StringBuilder rb = new StringBuilder(team == 1 ? "队友" : "敌方");
+                if (dy >= 5f) rb.append(" 上+").append(Math.round(dy)).append("m");
+                else if (dy <= -5f) rb.append(" 下").append(Math.round(-dy)).append("m");
+                pBtnText.setTextSize(9.5f * dp);
+                pBtnText.setColor(team == 1 ? 0xFF81C784 : 0xFFEF9A9A);
+                c.drawText(rb.toString(), rr.right - 6f * dp, ty2, pBtnText);
+            }
+
+            pBtnText.setTextAlign(Paint.Align.CENTER);
+            drawButton(c, rPagePrev, 0xD91E2630, 0xFF90A4AE, "上一页", 10.5f);
+            drawButton(c, rPageInfo, 0xD91E2630, anySel ? 0xFFFFB74D : 0xFF64B5F6,
+                    (rPage + 1) + "/" + pages + (anySel ? "页·定位" : "页(滑)"), 10f);
+            drawButton(c, rPageNext, 0xD91E2630, 0xFF90A4AE, "下一页", 10.5f);
         }
     }
 }

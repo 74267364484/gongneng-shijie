@@ -75,7 +75,27 @@
     return v0
 .end method
 
-.method static synthetic access$1000()Ljava/lang/String;
+.method static synthetic access$1000(ILjava/lang/String;)V
+    .locals 0
+
+    .line 16
+    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeSetDevIdConfig(ILjava/lang/String;)V
+
+    return-void
+.end method
+
+.method static synthetic access$1100([F[Ljava/lang/String;)I
+    .locals 0
+
+    .line 16
+    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeFillEsp([F[Ljava/lang/String;)I
+
+    move-result p0
+
+    return p0
+.end method
+
+.method static synthetic access$1200()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -86,7 +106,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$1100()Ljava/lang/String;
+.method static synthetic access$1300()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -97,7 +117,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$1200()Ljava/lang/String;
+.method static synthetic access$1400()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -108,7 +128,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$1300()Ljava/lang/String;
+.method static synthetic access$1500()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -119,7 +139,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$1400()Ljava/lang/String;
+.method static synthetic access$1600()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -130,7 +150,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$1500()Ljava/lang/String;
+.method static synthetic access$1700()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -139,6 +159,28 @@
     move-result-object v0
 
     return-object v0
+.end method
+
+.method static synthetic access$1800([F[Ljava/lang/String;)I
+    .locals 0
+
+    .line 16
+    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeFillRoster([F[Ljava/lang/String;)I
+
+    move-result p0
+
+    return p0
+.end method
+
+.method static synthetic access$1900()I
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetSelfHp()I
+
+    move-result v0
+
+    return v0
 .end method
 
 .method static synthetic access$200(II)V
@@ -159,7 +201,25 @@
     return-void
 .end method
 
-.method static synthetic access$400(I)V
+.method static synthetic access$400()V
+    .locals 0
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeClearScavTarget()V
+
+    return-void
+.end method
+
+.method static synthetic access$500(I)V
+    .locals 0
+
+    .line 16
+    invoke-static {p0}, Lcom/gnsj/GnsjBridge;->nativeSelectScavTarget(I)V
+
+    return-void
+.end method
+
+.method static synthetic access$600(I)V
     .locals 0
 
     .line 16
@@ -168,7 +228,7 @@
     return-void
 .end method
 
-.method static synthetic access$500(Landroid/content/Context;)V
+.method static synthetic access$700(Landroid/content/Context;)V
     .locals 0
 
     .line 16
@@ -177,7 +237,7 @@
     return-void
 .end method
 
-.method static synthetic access$600()Landroid/app/Activity;
+.method static synthetic access$800()Landroid/app/Activity;
     .locals 1
 
     .line 16
@@ -186,7 +246,7 @@
     return-object v0
 .end method
 
-.method static synthetic access$700()Ljava/lang/String;
+.method static synthetic access$900()Ljava/lang/String;
     .locals 1
 
     .line 16
@@ -197,27 +257,13 @@
     return-object v0
 .end method
 
-.method static synthetic access$800(ILjava/lang/String;)V
-    .locals 0
-
-    .line 16
-    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeSetDevIdConfig(ILjava/lang/String;)V
-
-    return-void
-.end method
-
-.method static synthetic access$900([F[Ljava/lang/String;)I
-    .locals 0
-
-    .line 16
-    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeFillEsp([F[Ljava/lang/String;)I
-
-    move-result p0
-
-    return p0
+.method private static native nativeClearScavTarget()V
 .end method
 
 .method private static native nativeFillEsp([F[Ljava/lang/String;)I
+.end method
+
+.method private static native nativeFillRoster([F[Ljava/lang/String;)I
 .end method
 
 .method private static native nativeGetAutoLabel()Ljava/lang/String;
@@ -241,6 +287,9 @@
 .method private static native nativeGetModeLabel()Ljava/lang/String;
 .end method
 
+.method private static native nativeGetSelfHp()I
+.end method
+
 .method private static native nativeGetTargetLabel()Ljava/lang/String;
 .end method
 
@@ -253,6 +302,9 @@
 .method private static native nativeScavAction(I)V
 .end method
 
+.method private static native nativeSelectScavTarget(I)V
+.end method
+
 .method private static native nativeSetDevIdConfig(ILjava/lang/String;)V
 .end method
 
@@ -262,7 +314,7 @@
 .method private static persistDevCfg(Landroid/content/Context;)V
     .locals 2
 
-    .line 39
+    .line 43
     :try_start_0
     const-string v0, "gnsj_scav_devid"
 
@@ -278,7 +330,7 @@
 
     const-string v0, "mode"
 
-    .line 40
+    .line 44
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetDevIdMode()I
 
     move-result v1
@@ -289,7 +341,7 @@
 
     const-string v0, "custom"
 
-    .line 41
+    .line 45
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetCustomDevId()Ljava/lang/String;
 
     move-result-object v1
@@ -298,34 +350,34 @@
 
     move-result-object p0
 
-    .line 42
+    .line 46
     invoke-interface {p0}, Landroid/content/SharedPreferences$Editor;->apply()V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
     goto :goto_0
 
-    .line 43
+    .line 47
     :catchall_0
     move-exception p0
 
     :goto_0
     nop
 
-    .line 44
+    .line 48
     return-void
 .end method
 
 .method public static start(Landroid/app/Activity;I)V
     .locals 3
 
-    .line 47
+    .line 51
     sput p1, Lcom/gnsj/GnsjBridge;->sMode:I
 
-    .line 48
+    .line 52
     sput-object p0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
 
-    .line 50
+    .line 54
     :try_start_0
     const-string v0, "LITEAPKS.COM"
 
@@ -333,26 +385,26 @@
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    .line 53
+    .line 57
     goto :goto_0
 
-    .line 51
+    .line 55
     :catchall_0
     move-exception v0
 
-    .line 52
+    .line 56
     invoke-virtual {v0}, Ljava/lang/Throwable;->printStackTrace()V
 
-    .line 54
+    .line 58
     :goto_0
     invoke-static {p1}, Lcom/gnsj/GnsjBridge;->nativeSetMode(I)V
 
-    .line 55
+    .line 59
     const/4 v0, 0x2
 
     if-ne p1, v0, :cond_0
 
-    .line 57
+    .line 61
     :try_start_1
     const-string p1, "gnsj_scav_devid"
 
@@ -362,7 +414,7 @@
 
     move-result-object p1
 
-    .line 58
+    .line 62
     const-string v1, "mode"
 
     invoke-interface {p1, v1, v0}, Landroid/content/SharedPreferences;->getInt(Ljava/lang/String;I)I
@@ -383,14 +435,14 @@
 
     goto :goto_1
 
-    .line 59
+    .line 63
     :catchall_1
     move-exception p1
 
     :goto_1
     nop
 
-    .line 62
+    .line 66
     :cond_0
     new-instance p1, Landroid/os/Handler;
 
@@ -400,13 +452,13 @@
 
     invoke-direct {p1, v0}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
 
-    .line 63
+    .line 67
     new-instance v0, Lcom/gnsj/GnsjBridge$1;
 
     invoke-direct {v0, p0, p1}, Lcom/gnsj/GnsjBridge$1;-><init>(Landroid/app/Activity;Landroid/os/Handler;)V
 
     invoke-virtual {p1, v0}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
-    .line 91
+    .line 95
     return-void
 .end method

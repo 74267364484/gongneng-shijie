@@ -20,8 +20,8 @@ ALL_VARIANTS = [
 ONLY = sys.argv[1:]
 VARIANTS = [v for v in ALL_VARIANTS if not ONLY or v[0] in ONLY]
 assert VARIANTS, f'No variants selected from {ONLY}'
-VERSION_CODE = 105
-APP_VER = '1.0.5'
+VERSION_CODE = 106
+APP_VER = '1.0.6'
 
 KS = ROOT + '/keystore/gn.keystore'
 BT = ROOT + '/toolchain/android-15'
@@ -258,6 +258,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     assert a.package == pkg, f'package {a.package} != {pkg}'
     assert b'nativeSetDevIdConfig' in c15, f'{key} missing new deviceID java methods'
     assert b'nativeOnlineRefresh' in c15, f'{key} missing nativeOnlineRefresh java method'
+    assert b'nativeFillRoster' in c15 and b'nativeSelectScavTarget' in c15, f'{key} missing roster java native methods' 
     assert str(a.version_name) == '0.7.6' and int(a.version_code) == VERSION_CODE, f'bad version {a.version_name} {a.version_code}'
     assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
     xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)

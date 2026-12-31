@@ -1,3 +1,22 @@
+# v1.0.6（清道夫专属更新：玩家 HP/ID 表 + 勾选指定抹杀）
+
+- GitHub Release：<https://github.com/74267364484/gongneng-shijie/releases/tag/v1.0.6>
+- 固定直连下载页：<https://a53a3e7cab05ad203.app.workbuddy.host/?sharecode=LNJ37JLGKS>
+- 本次只更新两个清道夫包：`scav_zh`（`com.gnsj.scavzh`，清道夫汉化）与 `scav_en`（`com.gnsj.scav`，英文按钮）。菜单汉化继续沿用 v1.0.5。
+- `versionName="0.7.6"`，`versionCode=106`，证书签名与旧版一致可直接覆盖。
+
+## 新增玩家 HP / ID 表
+- 屏幕右侧可折叠面板（纯 Canvas UI 列表，**不是世界透视框**，`g_esp_snap.count` 在清道夫模式仍恒为 0；**0 新增 Dobby hook**，清道夫 hook 数仍仅 5/6）。
+- 每行：单选圈、昵称（队友/敌方配色）、`#netId`、彩色血条+HP 数值/阵亡、状态标签（已选/强压/打击）、水平距离+相对镜头方位（如 `右45°`）、队伍与高度差（如 `上+32m`）；表头下方显示自己 HP。
+- 按当局固定 `netId` 升序排序，飞行目标距离变化不会导致行跳动；支持上一页/下一页按钮、手指上下滑动翻页、页码按钮定位已选所在页。
+- 点行勾选指定 `netId`（自动切单体 scope、清除其它 netId 的 `ScavJob` 任务，再点一次或「取消勾选」按钮取消）；`scav_fire_once` 在 `g_scav_sel_netid != 0` 时严格按该 `netId` 查字典发纯伤害，目标不存在/阵亡/重生时**宁可停火也绝不回退打别人**。
+- UI 线程 JNI 仅读快照或压负数动作码（`-(netId+1000)` 选人、`-100` 清空），不跨线程调用 Unity/IL2CPP API。
+
+## 验证
+- 四配置 qemu + 真 `libil2cpp.so` 测试 0 失败：菜单英文 91/91、菜单汉化 99/99、清道夫英文 85/85、清道夫汉化 93/93。
+
+---
+
 # v1.0.5（本次只发布两个汉化包：菜单汉化 `menu_zh` + 纯抹杀汉化 `scav_zh`）
 
 - GitHub Release：<https://github.com/74267364484/gongneng-shijie/releases/tag/v1.0.5>
