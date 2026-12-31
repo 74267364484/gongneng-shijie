@@ -5,6 +5,11 @@
 
 ## 当前版本
 
+- **0.7.6-A（仅菜单，无 hook）/ 0.7.6-B（全功能）**：基于官方 Polyfield 0.7.6（`com.MA.Polyfield`）从零重做
+  - base APK + arm64 config split 合并为单包；manifest 去掉 requiredSplitTypes / vending.splits
+  - 注入 `uk.lgl` 菜单 smali（classes15.dex）+ UnityPlayerActivity.onCreate 调 `Main.StartWithoutPermission`
+  - native 地址/字段偏移按 0.7.6 的 Il2CppDumper 结果更新
+
 - **v0.8.0-m2（菜单版，修复启动闪退的改动）**：`gongneng-shijie-menu-0.8.0-m2.apk`
   - versionCode 26；Dobby 改为自编译静态链接（不再依赖旧 LITEAPKS 库 / 不再 dlopen libdobby.so）
   - 等 `il2cpp_domain_get()` 有值后再等 1.5s 才挂钩，避免在 Unity 初始化期间改代码

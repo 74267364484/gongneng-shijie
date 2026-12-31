@@ -31,16 +31,16 @@ static volatile bool g_on[512];
 static volatile bool g_ready = false;
 
 // ---------------- il2cpp 函数指针（地址 = base + RVA，来自 Il2CppDumper） ----------------
-#define RVA_get_Local          0x1202028
-#define RVA_PC_Update          0x1203ffc
-#define RVA_PC_LateUpdate      0x1209a1c
-#define RVA_PC_Movement        0x1208604
-#define RVA_PC_RpcUpdateHealth 0x120a4f0
-#define RVA_PC_CmdDamage       0x1205954
-#define RVA_Weapon_Update      0x126a798
-#define RVA_Weapon_Reload      0x126b3a4
-#define RVA_PC_UpdateCombat    0x11fd0c0
-#define RVA_Cam_setFOV         0x2556cf8
+#define RVA_get_Local          0x122532c
+#define RVA_PC_Update          0x1227530
+#define RVA_PC_LateUpdate      0x122cb4c
+#define RVA_PC_Movement        0x122b8e0
+#define RVA_PC_RpcUpdateHealth 0x122d8f8
+#define RVA_PC_CmdDamage       0x1228e8c
+#define RVA_Weapon_Update      0x12904e0
+#define RVA_Weapon_Reload      0x1291140
+#define RVA_PC_UpdateCombat    0x122031c
+#define RVA_Cam_setFOV         0x259b0a8
 
 static void* (*p_get_Local)(const void*) = nullptr;
 static void  (*p_set_fov)(void*, float, const void*) = nullptr;
@@ -78,8 +78,8 @@ static void h_LateUpdate(void* self, const void* m) {
     void* me = local_player();
     if (!me || self != me) return;
     char* p = (char*)self;
-    *(float*)(p + 0x17C) = 100.0f;
-    void* cam = *(void**)(p + 0x170);
+    *(float*)(p + 0x18C) = 100.0f;
+    void* cam = *(void**)(p + 0x180);
     if (cam && p_set_fov) p_set_fov(cam, 100.0f, nullptr);
 }
 
@@ -119,20 +119,20 @@ static void h_WeaponUpdate(void* self, const void* m) {
     bool ammo = g_on[F_AMMO], nr = g_on[F_NORELOAD];
     if (!ammo && !nr) return;
     char* w = (char*)self;
-    void* pl = *(void**)(w + 0x158);
+    void* pl = *(void**)(w + 0x168);
     if (pl && p_get_Local && pl != local_player()) return;
-    *(int*)(w + 0xC4) = 999;
-    *(int*)(w + 0xC8) = 999;
-    if (nr) *(uint8_t*)(w + 0xB4) = 0;
+    *(int*)(w + 0xD4) = 999;
+    *(int*)(w + 0xD8) = 999;
+    if (nr) *(uint8_t*)(w + 0xC4) = 0;
 }
 
 // Weapon.WeaponReload：直接补满并跳过长换弹
 static void h_WeaponReload(void* self, const void* m) {
     if (g_on[F_NORELOAD] || g_on[F_AMMO]) {
         char* w = (char*)self;
-        *(int*)(w + 0xC4) = 999;
-        *(int*)(w + 0xC8) = 999;
-        *(uint8_t*)(w + 0xB4) = 0;
+        *(int*)(w + 0xD4) = 999;
+        *(int*)(w + 0xD8) = 999;
+        *(uint8_t*)(w + 0xC4) = 0;
         return;
     }
     o_WeaponReload(self, m);
@@ -143,11 +143,11 @@ static void h_UpdateCombat(void* self, const void* m) {
     o_UpdateCombat(self, m);
     char* c = (char*)self;
     if (g_on[F_NORECOIL]) {
-        memset(c + 0xBC, 0, 12);
-        *(float*)(c + 0xC8) = 0.0f;
-        memset(c + 0xD0, 0, 8);
+        memset(c + 0xC4, 0, 12);
+        *(float*)(c + 0xD0) = 0.0f;
+        memset(c + 0xD8, 0, 8);
     }
-    if (g_on[F_NOACC]) *(float*)(c + 0xCC) = 1.0f;
+    if (g_on[F_NOACC]) *(float*)(c + 0xD4) = 1.0f;
 }
 
 // ---------------- 线程：等 libil2cpp.so 出来再挂钩 ----------------
@@ -168,6 +168,10 @@ static void* worker(void*) {
         if (!g_base) usleep(50000);
     }
     LOGI("libil2cpp base = %p", (void*)g_base);
+#ifdef NO_HOOKS
+    LOGI("NO_HOOKS build: skip hook install");
+    return nullptr;
+#endif
 
     // 2) 等 il2cpp 运行时初始化完成：il2cpp_domain_get() 返回非空，再留 1.5 秒余量
     typedef void* (*t_domain_get)(void);
