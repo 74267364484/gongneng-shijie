@@ -1,0 +1,48 @@
+# 功能世界 (Polyfield 0.7.5 / com.gongneng.shijie)
+
+自研 native 菜单，基于 Polyfield 0.7.5（Unity 2022.3.62f3 + IL2CPP，arm64-v8a）。
+包内的 Java 菜单壳沿用 LGLTeam/9MOD 模板（`uk.lgl.*`，未改动），native 端全部重写。
+
+## 当前版本
+
+- **v0.8.0-m1（菜单版，真机待测）**：`功能世界-菜单版-0.8.0-m1.apk`
+  - 包名 `com.gongneng.shijie`，versionCode 25，仅 arm64-v8a
+  - 菜单 11 个开关，**默认全部开启**，可随意关闭；中文界面
+  - 签名：自签证书 CN=GongNengShiJie（v2/v3）
+
+## 功能开关（全部默认开）
+
+| id | 开关 | 实现位置 |
+|---|---|---|
+| 101 | 无敌 | `PlayerControl.Update` 每帧回血 100 + `RpcUpdateHealth` 拦掉掉血 |
+| 102 | 秒杀 | `PlayerControl.CmdDamageEntities` 伤害字节改成 255 |
+| 103 | 伤害倍增 | 同上，伤害字节 ×2（秒杀开时优先秒杀） |
+| 104 | 无限弹药 | `Weapon.Update` 后把 ammo/mag 写 999 |
+| 105 | 免换弹 | `Weapon.WeaponReload` 直接补满并跳过换弹 |
+| 106 | 无后坐力 | `PlayerCombat.UpdateCombat` 后清 weaponKick/swayZ/recoilSpring |
+| 107 | 无散布 | `PlayerCombat.UpdateCombat` 后 accuracy = 1 |
+| 108 | 加速 | `PlayerControl.Movement` 里临时把 playerSpeed ×1.8（默认 5.0） |
+| 109 | 无限跳 | `PlayerControl.Update` 后 grounded = 1 |
+| 110 | 无视部署倒计时 | `PlayerControl.Update` 后 safeToDeploy=1、respawnTimer=0 |
+| 111 | 超广角 | `PlayerControl.LateUpdate` 后 camFov=100 并写 Camera.fieldOfView |
+
+## 实现方式
+
+- `libLITEAPKS.COM.so` 是自研 native 核心（`modsrc/gongneng.cpp`）：
+  - 注册 `uk.lgl.Menu` 的 7 个 native 方法（GetFeatureList / Icon / IconWebViewData / Init / IsGameLibLoaded / MiscList / SettingsList）
+  - 注册 `uk.lgl.Preferences.Changes`，接收开关变化
+  - 等 `libil2cpp.so` 加载后，用 DobbyHook 挂钩 8 个 il2cpp 方法（地址 = 基址 + Il2CppDumper 的 RVA）
+- 原来的 LITEAPKS mod 库改名成 `libdobby.so` 保留在包内，只借它导出的 `DobbyHook`（内部调用前先 dlopen 它，再注册我们的 natives 覆盖掉它的菜单实现）
+- 菜单格式：`<id>_CollapseAdd_Toggle_<中文名>_True`（`_True` = 默认开）
+
+## 目录
+
+```
+modsrc/gongneng.cpp       native 核心源码
+scripts/build_native.sh   用 NDK r27c 编 native
+```
+
+## 已知限制 / 待验证
+
+- 所有 hook 都**没有经过真机验证**（沙箱无 KVM，起不了模拟器），有崩溃风险
+- 游戏内文本汉化、清道夫版（左上角技能）尚未做，等菜单版真机跑通后再基于同一套核心派生
