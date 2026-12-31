@@ -7,6 +7,13 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include "dobby.h"
 
 #define LOGT "GNSJ"
@@ -29,6 +36,54 @@ enum {
 
 static volatile bool g_on[512];
 static volatile bool g_ready = false;
+
+// ---------------- 日志（写到 /storage/emulated/0/Android/data/<pkg>/files/gnsj_log.txt） ----------------
+static char g_log_path[512] = {0};
+static volatile int g_stage = 0;
+
+static void logwrite(const char* s) {
+    if (!g_log_path[0]) return;
+    int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0) { ssize_t r = write(fd, s, strlen(s)); (void)r; close(fd); }
+}
+static void logf(const char* fmt, ...) {
+    char buf[400];
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof(buf) - 2) n = (int)sizeof(buf) - 2;
+    buf[n++] = '\n'; buf[n] = 0;
+    logwrite(buf);
+}
+static void sig_handler(int sig, siginfo_t* info, void* uctx) {
+    unsigned long pc = 0, lr = 0;
+#if defined(__aarch64__)
+    ucontext_t* uc = (ucontext_t*)uctx;
+    pc = (unsigned long)uc->uc_mcontext.pc;
+    lr = (unsigned long)uc->uc_mcontext.regs[30];
+#endif
+    logf("!! SIGNAL %d addr=%p pc=%p lr=%p stage=%d", sig, info ? info->si_addr : 0, (void*)pc, (void*)lr, (int)g_stage);
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL; sigaction(sig, &sa, nullptr);
+    raise(sig);
+}
+static void init_log_path() {
+    char pkg[128] = {0};
+    int fd = open("/proc/self/cmdline", O_RDONLY);
+    if (fd >= 0) { ssize_t n = read(fd, pkg, 127); close(fd); if (n > 0) { pkg[n] = 0; char* c = strchr(pkg, ':'); if (c) *c = 0; } }
+    if (!pkg[0]) strcpy(pkg, "com.MA.Polyfield");
+    char dir[256];
+    snprintf(dir, sizeof(dir), "/storage/emulated/0/Android/data/%s/files", pkg);
+    mkdir(dir, 0777);
+    snprintf(g_log_path, sizeof(g_log_path), "%s/gnsj_log.txt", dir);
+}
+static void install_sig_handlers() {
+    struct sigaction sa; memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = sig_handler; sa.sa_flags = SA_SIGINFO; sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr); sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+}
 
 // ---------------- il2cpp 函数指针（地址 = base + RVA，来自 Il2CppDumper） ----------------
 #define RVA_get_Local          0x122532c
@@ -61,6 +116,7 @@ static inline void* local_player() {
 // ---------------- hooks ----------------
 // PlayerControl.Update 之后：改本地玩家字段（health 0x80, safeToDeploy 0x79, respawnTimer 0x7C, grounded 0xAD, playerSpeed 0xA8）
 static void h_Update(void* self, const void* m) {
+    if (!o_Update) return;
     o_Update(self, m);
     if (!p_get_Local) return;
     void* me = local_player();
@@ -73,6 +129,7 @@ static void h_Update(void* self, const void* m) {
 
 // PlayerControl.LateUpdate 之后：视野（camFov 0x17C / localCamera 0x170）
 static void h_LateUpdate(void* self, const void* m) {
+    if (!o_LateUpdate) return;
     o_LateUpdate(self, m);
     if (!g_on[F_FOV] || !p_get_Local) return;
     void* me = local_player();
@@ -85,6 +142,7 @@ static void h_LateUpdate(void* self, const void* m) {
 
 // PlayerControl.Movement：临时放大 playerSpeed（默认 5.0）
 static void h_Movement(void* self, const void* m) {
+    if (!o_Movement) return;
     if (!g_on[F_SPEED] || !p_get_Local) { o_Movement(self, m); return; }
     void* me = local_player();
     if (self != me) { o_Movement(self, m); return; }
@@ -97,6 +155,7 @@ static void h_Movement(void* self, const void* m) {
 
 // PlayerControl.RpcUpdateHealth：本地玩家血量不让它掉
 static void h_RpcUpdateHealth(void* self, int health, uint8_t inc, const void* m) {
+    if (!o_RpcUpdateHealth) return;
     if (g_on[F_GOD] && p_get_Local && self == local_player() && health < 100) health = 100;
     o_RpcUpdateHealth(self, health, inc, m);
 }
@@ -110,11 +169,13 @@ static void h_CmdDamage(void* self, uint8_t dmgType, uint8_t weaponID, uint8_t d
         int d = (int)dmg * 2;
         dmg = (uint8_t)(d > 255 ? 255 : d);
     }
+    if (!o_CmdDamage) return;
     o_CmdDamage(self, dmgType, weaponID, dmg, target, isNPC, data, m);
 }
 
 // Weapon.Update 之后：弹药（ammo 0xC4 / mag 0xC8 / isReloading 0xB4），只对本地玩家手上的武器生效
 static void h_WeaponUpdate(void* self, const void* m) {
+    if (!o_WeaponUpdate) return;
     o_WeaponUpdate(self, m);
     bool ammo = g_on[F_AMMO], nr = g_on[F_NORELOAD];
     if (!ammo && !nr) return;
@@ -128,6 +189,7 @@ static void h_WeaponUpdate(void* self, const void* m) {
 
 // Weapon.WeaponReload：直接补满并跳过长换弹
 static void h_WeaponReload(void* self, const void* m) {
+    if (!o_WeaponReload) return;
     if (g_on[F_NORELOAD] || g_on[F_AMMO]) {
         char* w = (char*)self;
         *(int*)(w + 0xD4) = 999;
@@ -140,6 +202,7 @@ static void h_WeaponReload(void* self, const void* m) {
 
 // PlayerCombat.UpdateCombat 之后：清后坐力/枪口抖动（weaponKick 0xBC / swayZ 0xC8 / recoilSpring 0xD0），accuracy 0xCC 拉满
 static void h_UpdateCombat(void* self, const void* m) {
+    if (!o_UpdateCombat) return;
     o_UpdateCombat(self, m);
     char* c = (char*)self;
     if (g_on[F_NORECOIL]) {
@@ -162,45 +225,50 @@ static int find_il2cpp(struct dl_phdr_info* info, size_t, void*) {
 }
 
 static void* worker(void*) {
+    g_stage = 1;
+    logf("worker start");
     // 1) 等 libil2cpp.so 被映射
     while (!g_base) {
         dl_iterate_phdr(find_il2cpp, nullptr);
         if (!g_base) usleep(50000);
     }
-    LOGI("libil2cpp base = %p", (void*)g_base);
-#ifdef NO_HOOKS
-    LOGI("NO_HOOKS build: skip hook install");
-    return nullptr;
-#endif
+    logf("libil2cpp base = %p", (void*)g_base);
 
     // 2) 等 il2cpp 运行时初始化完成：il2cpp_domain_get() 返回非空，再留 1.5 秒余量
+    g_stage = 2;
     typedef void* (*t_domain_get)(void);
     t_domain_get domain_get = nullptr;
     void* h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_GLOBAL);
+    logf("dlopen il2cpp h=%p", h);
     if (h) domain_get = (t_domain_get)dlsym(h, "il2cpp_domain_get");
+    logf("domain_get = %p", (void*)domain_get);
     if (domain_get) {
         for (int i = 0; i < 900; i++) {
-            if (domain_get() != nullptr) break;
+            if (domain_get() != nullptr) { logf("domain ready after %d ms", i * 100); break; }
             usleep(100000);
         }
     }
     usleep(1500000);
 
+    g_stage = 3;
     p_get_Local = (void* (*)(const void*))(g_base + RVA_get_Local);
     p_set_fov   = (void (*)(void*, float, const void*))(g_base + RVA_Cam_setFOV);
 
-    int r = 0;
-    r |= DobbyHook((void*)(g_base + RVA_PC_Update), (void*)h_Update, (void**)&o_Update);
-    r |= DobbyHook((void*)(g_base + RVA_PC_LateUpdate), (void*)h_LateUpdate, (void**)&o_LateUpdate);
-    r |= DobbyHook((void*)(g_base + RVA_PC_Movement), (void*)h_Movement, (void**)&o_Movement);
-    r |= DobbyHook((void*)(g_base + RVA_PC_RpcUpdateHealth), (void*)h_RpcUpdateHealth, (void**)&o_RpcUpdateHealth);
-    r |= DobbyHook((void*)(g_base + RVA_PC_CmdDamage), (void*)h_CmdDamage, (void**)&o_CmdDamage);
-    r |= DobbyHook((void*)(g_base + RVA_Weapon_Update), (void*)h_WeaponUpdate, (void**)&o_WeaponUpdate);
-    r |= DobbyHook((void*)(g_base + RVA_Weapon_Reload), (void*)h_WeaponReload, (void**)&o_WeaponReload);
-    r |= DobbyHook((void*)(g_base + RVA_PC_UpdateCombat), (void*)h_UpdateCombat, (void**)&o_UpdateCombat);
+    g_stage = 4;
+#define HOOK(name, rva, repl, orig) do { int _r = DobbyHook((void*)(g_base + (rva)), (void*)(repl), (void**)&(orig)); logf("hook %s r=%d orig=%p", name, _r, (void*)(orig)); } while (0)
+    HOOK("Update",        RVA_PC_Update,        h_Update,        o_Update);
+    HOOK("LateUpdate",    RVA_PC_LateUpdate,    h_LateUpdate,    o_LateUpdate);
+    HOOK("Movement",      RVA_PC_Movement,      h_Movement,      o_Movement);
+    HOOK("RpcUpdateHealth", RVA_PC_RpcUpdateHealth, h_RpcUpdateHealth, o_RpcUpdateHealth);
+    HOOK("CmdDamage",     RVA_PC_CmdDamage,     h_CmdDamage,     o_CmdDamage);
+    HOOK("WeaponUpdate",  RVA_Weapon_Update,    h_WeaponUpdate,  o_WeaponUpdate);
+    HOOK("WeaponReload",  RVA_Weapon_Reload,    h_WeaponReload,  o_WeaponReload);
+    HOOK("UpdateCombat",  RVA_PC_UpdateCombat,  h_UpdateCombat,  o_UpdateCombat);
+#undef HOOK
 
     g_ready = true;
-    LOGI("hooks installed, result=%d", r);
+    g_stage = 5;
+    logf("hooks installed");
     return nullptr;
 }
 
@@ -244,7 +312,7 @@ extern "C" jstring JNICALL j_Icon(JNIEnv* env, jobject) {
 extern "C" jstring JNICALL j_IconWebViewData(JNIEnv*, jobject) { return nullptr; }
 
 extern "C" void JNICALL j_Init(JNIEnv*, jobject, jobject, jobject, jobject) {
-    LOGI("Menu.Init called");
+    logf("Menu.Init called");
 }
 
 extern "C" jboolean JNICALL j_IsGameLibLoaded(JNIEnv*, jobject) {
@@ -277,6 +345,10 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     for (unsigned i = 0; i < sizeof(kOn)/sizeof(kOn[0]); i++) g_on[kOn[i]] = true;
 
 
+    init_log_path();
+    install_sig_handlers();
+    logf("JNI_OnLoad start, log=%s", g_log_path);
+
     jclass menu = env->FindClass("uk/lgl/Menu");
     if (menu) {
         static const JNINativeMethod mm[] = {
@@ -307,6 +379,6 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     pthread_t th;
     pthread_create(&th, nullptr, worker, nullptr);
     pthread_detach(th);
-    LOGI("JNI_OnLoad done");
+    logf("JNI_OnLoad done");
     return JNI_VERSION_1_6;
 }
