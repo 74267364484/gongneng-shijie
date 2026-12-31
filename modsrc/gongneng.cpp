@@ -227,28 +227,17 @@ static int find_il2cpp(struct dl_phdr_info* info, size_t, void*) {
 static void* worker(void*) {
     g_stage = 1;
     logf("worker start");
-    // 1) 等 libil2cpp.so 被映射
+    // 等 libil2cpp.so 被映射（只等映射，不调用任何 il2cpp API：
+    // il2cpp_domain_get() 在 0.7.6 里首次调用会走懒创建路径，运行时没初始化前调用会读空指针崩溃）
     while (!g_base) {
         dl_iterate_phdr(find_il2cpp, nullptr);
         if (!g_base) usleep(50000);
     }
     logf("libil2cpp base = %p", (void*)g_base);
 
-    // 2) 等 il2cpp 运行时初始化完成：il2cpp_domain_get() 返回非空，再留 1.5 秒余量
+    // 给 Unity / il2cpp 初始化留足时间，再挂钩子
     g_stage = 2;
-    typedef void* (*t_domain_get)(void);
-    t_domain_get domain_get = nullptr;
-    void* h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_GLOBAL);
-    logf("dlopen il2cpp h=%p", h);
-    if (h) domain_get = (t_domain_get)dlsym(h, "il2cpp_domain_get");
-    logf("domain_get = %p", (void*)domain_get);
-    if (domain_get) {
-        for (int i = 0; i < 900; i++) {
-            if (domain_get() != nullptr) { logf("domain ready after %d ms", i * 100); break; }
-            usleep(100000);
-        }
-    }
-    usleep(1500000);
+    usleep(4000000);
 
     g_stage = 3;
     p_get_Local = (void* (*)(const void*))(g_base + RVA_get_Local);
@@ -311,8 +300,28 @@ extern "C" jstring JNICALL j_Icon(JNIEnv* env, jobject) {
 
 extern "C" jstring JNICALL j_IconWebViewData(JNIEnv*, jobject) { return nullptr; }
 
-extern "C" void JNICALL j_Init(JNIEnv*, jobject, jobject, jobject, jobject) {
-    logf("Menu.Init called");
+extern "C" void JNICALL j_Init(JNIEnv* env, jobject, jobject ctx, jobject, jobject) {
+    if (ctx) {
+        jclass c = env->GetObjectClass(ctx);
+        jmethodID mid = env->GetMethodID(c, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;");
+        if (mid) {
+            jobject f = env->CallObjectMethod(ctx, mid, (jstring)nullptr);
+            if (f) {
+                jclass fc = env->GetObjectClass(f);
+                jmethodID gp = env->GetMethodID(fc, "getAbsolutePath", "()Ljava/lang/String;");
+                jstring js = (jstring)env->CallObjectMethod(f, gp);
+                if (js) {
+                    const char* p = env->GetStringUTFChars(js, nullptr);
+                    char np[512];
+                    snprintf(np, sizeof(np), "%s/gnsj_log.txt", p);
+                    env->ReleaseStringUTFChars(js, p);
+                    strncpy(g_log_path, np, sizeof(g_log_path) - 1);
+                }
+            }
+        }
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    logf("Menu.Init called, log=%s", g_log_path);
 }
 
 extern "C" jboolean JNICALL j_IsGameLibLoaded(JNIEnv*, jobject) {

@@ -5,6 +5,13 @@
 
 ## 当前版本
 
+- **v0.7.6-B3（推荐，已修启动闪退）**：versionCode 30，11 个中文开关默认全开
+  - **闪退根因**：worker 在 il2cpp 初始化前循环调用 `il2cpp_domain_get()`。0.7.6 中该函数首次调用会走“懒创建 domain”分支，解引用未初始化的全局指针导致 SIGSEGV。
+    已在 qemu-user（bionic 环境）中加载真实 libil2cpp.so 验证：未 init 时调用一次即报 `Fatal signal 11 (SIGSEGV), fault addr 0x135`。
+  - **修复**：去掉所有 il2cpp API 调用，只等 libil2cpp.so 映射后固定等待 4 秒再执行 DobbyHook（纯补丁操作不依赖运行时状态）。
+  - **离线验证**：hook 逻辑 16 项单测（ARM64 + bionic + qemu-user）全过；真实 libil2cpp.so 上 8 个目标 DobbyHook 安装/恢复全过；Dobby 跳板+hook 串联测试通过。
+  - 注：保留文件日志（`/storage/emulated/0/Android/data/com.MA.Polyfield/files/gnsj_log.txt`）。
+
 - **0.7.6-A（仅菜单，无 hook）/ 0.7.6-B（全功能）**：基于官方 Polyfield 0.7.6（`com.MA.Polyfield`）从零重做
   - base APK + arm64 config split 合并为单包；manifest 去掉 requiredSplitTypes / vending.splits
   - 注入 `uk.lgl` 菜单 smali（classes15.dex）+ UnityPlayerActivity.onCreate 调 `Main.StartWithoutPermission`
