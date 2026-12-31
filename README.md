@@ -1,3 +1,30 @@
+# 清道夫 1.0.6 美化版 v1.0.6-beauty（独立包名 `com.gnsj.scavskin` · 可与普通清道夫共存）
+
+- GitHub Release：<https://github.com/74267364484/gongneng-shijie/releases/tag/v1.0.6-beauty>
+- 固定直连下载页（含美化版、普通清道夫 1.0.6、菜单汉化 1.0.5）：<https://a53a3e7cab05ad203.app.workbuddy.host/?sharecode=LNJ37JLGKS>
+- 包名 `com.gnsj.scavskin`，label `清道夫美化版`，所有 Provider authorities 前缀 `com.gnsj.scavskin.*`；`versionName="0.7.6"`、`versionCode=106`，证书与 `com.gnsj.scavzh` 相同但数据目录完全独立，可并排安装。
+- native 编译参数：`MODE_SCAV=1 MENU_ZH=1 ENABLE_ZH=1 BEAUTY_GFX=1`（普通包 `BEAUTY_GFX=0`，代码在 `#if BEAUTY_GFX` 内完全隔离）。
+
+## 美术替换与管线
+- **`beauty/patch_assets.py`**：基于 UnityPy 从干净 `data.unity3d` 读取并生成 `gnsj/beauty_dist/data.unity3d`。
+  - 使用 `lz4hc` 并修复 UnityPy `chunk_based_compress` 累计长度比较的官方 bug（否则第二块后全部退化为未压缩）。
+  - 修改后的贴图像素写入原 `.resS` 槽位（放不下才 16 字节对齐追加），`image_data` 置空恢复 `m_StreamData`；新贴图也放 `.resS`。最终 bundle 仅 **100.17 MB**（原版 99.83 MB），消除 154MB 死 `.resS` 残留。
+  - 注入 36 个新视觉子物体 `GNSJ_BeautyVisual`（17 类枪械 `_Prefab`+`_Prop`、手榴弹 M24/MK2）：新 `Mesh`（pos/norm/tan/uv0 stride 48 顶点流 + 16bit index + 多 submesh `baseVertex=0` + `firstByte` 偏移）与新 `Material`（共享材质池，贴图同文件 `m_FileID=0` 引用）。旧非手部 `MeshRenderer.m_Enabled=false`（保留手部和可选 bipod），**不删任何 GameObject/Transform，不碰任何 Collider**。
+  - 新模型枪口沿 +Z，按原版枪口尖（最前 3% Z 顶点均值）与 Z 前端精确对齐，保证管口位置与轴线不漂移。
+  - 人物/坦克/房屋/地形/天空/军服法线与贴图精修详见 `gnsj/beauty_dist/gnsj_beauty_credits.txt`（已打进 APK `assets/`）。
+- **`beauty/verify_bundle.py`**：全新重载成品 bundle，全量 368 张贴图解码 0 失败，对照组未改贴图逐像素 bit 不变，36 个新视觉模型索引/材质槽/贴图解析全部合法，Collider/Rigidbody/MonoBehaviour 等数量不变，并从成品渲染模型画廊。
+- 素材来自 GitHub 上 CC0 仓库（`zuujis-cc0` 的 Poly Haven / ambientCG CC0 镜像、OpenGameArt CC0 条目镜像），脚本不内置二进制素材，按需用 `ghutil.get_raw_cached` 拉取。
+
+## 本地光影开关 `BEAUTY_GFX`
+- 纯本地 `QualitySettings.set_anisotropicFiltering(2)`、`set_shadowDistance(95)`、`set_shadowResolution(2)` 与方向光 `Light.set_intensity` / `Light.set_color_Injected(Color*)`（经反汇编确认 `_Injected` 为 `ref/out Color` 指针 ABI）。
+- 按 Light 实例去重只在首次出现时应用一次，避免周期性脏化阴影贴图；关闭按钮立即恢复原版精确值（aniso Enable=1、shadowDist 50、shadowRes Medium=1、平行光原强度原色）。
+- UI 为 `GnsjBridge` 左上新金按钮（仅 `nativeBeautySupported()==true` 时显示），SharedPreferences `gnsj_beauty_gfx` 记忆开关；JNI 只翻转原子状态并压 `9007` 队列动作，Unity 主线程执行。
+
+## 验证
+- 5 配置 qemu + 真 `libil2cpp.so` 全过 0 失败：菜单英 95/95、菜单汉 103/103、清道夫英 89/89、清道夫汉 97/97、清道夫美化 **99/99**（`hook_ok=6, hook_fail=0` 与普通清道夫汉化完全一致，0 新增 Dobby hook）。
+
+---
+
 # v1.0.6（清道夫专属更新：玩家 HP/ID 表 + 勾选指定抹杀）
 
 - GitHub Release：<https://github.com/74267364484/gongneng-shijie/releases/tag/v1.0.6>

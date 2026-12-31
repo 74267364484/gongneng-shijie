@@ -32,7 +32,7 @@
         }
     .end annotation
 
-    .line 67
+    .line 88
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$1;->val$act:Landroid/app/Activity;
 
     iput-object p2, p0, Lcom/gnsj/GnsjBridge$1;->val$h:Landroid/os/Handler;
@@ -47,7 +47,7 @@
 .method public run()V
     .locals 3
 
-    .line 71
+    .line 92
     :try_start_0
     invoke-static {}, Lcom/gnsj/GnsjBridge;->access$000()Lcom/gnsj/GnsjBridge$OverlayView;
 
@@ -55,7 +55,7 @@
 
     if-nez v0, :cond_0
 
-    .line 72
+    .line 93
     new-instance v0, Lcom/gnsj/GnsjBridge$OverlayView;
 
     iget-object v1, p0, Lcom/gnsj/GnsjBridge$1;->val$act:Landroid/app/Activity;
@@ -68,7 +68,7 @@
 
     invoke-static {v0}, Lcom/gnsj/GnsjBridge;->access$002(Lcom/gnsj/GnsjBridge$OverlayView;)Lcom/gnsj/GnsjBridge$OverlayView;
 
-    .line 74
+    .line 95
     :cond_0
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$1;->val$act:Landroid/app/Activity;
 
@@ -82,10 +82,10 @@
 
     check-cast v0, Landroid/view/ViewGroup;
 
-    .line 76
+    .line 97
     nop
 
-    .line 77
+    .line 98
     iget-object v1, p0, Lcom/gnsj/GnsjBridge$1;->val$act:Landroid/app/Activity;
 
     const v2, 0x1020002
@@ -94,7 +94,7 @@
 
     move-result-object v1
 
-    .line 78
+    .line 99
     instance-of v2, v1, Landroid/view/ViewGroup;
 
     if-eqz v2, :cond_1
@@ -103,7 +103,7 @@
 
     check-cast v0, Landroid/view/ViewGroup;
 
-    .line 79
+    .line 100
     :cond_1
     invoke-static {}, Lcom/gnsj/GnsjBridge;->access$000()Lcom/gnsj/GnsjBridge$OverlayView;
 
@@ -115,24 +115,24 @@
 
     if-nez v1, :cond_2
 
-    .line 80
+    .line 101
     new-instance v1, Landroid/widget/FrameLayout$LayoutParams;
 
     const/4 v2, -0x1
 
     invoke-direct {v1, v2, v2}, Landroid/widget/FrameLayout$LayoutParams;-><init>(II)V
 
-    .line 83
+    .line 104
     invoke-static {}, Lcom/gnsj/GnsjBridge;->access$000()Lcom/gnsj/GnsjBridge$OverlayView;
 
     move-result-object v2
 
     invoke-virtual {v0, v2, v1}, Landroid/view/ViewGroup;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
 
-    .line 84
+    .line 105
     goto :goto_0
 
-    .line 85
+    .line 106
     :cond_2
     invoke-static {}, Lcom/gnsj/GnsjBridge;->access$000()Lcom/gnsj/GnsjBridge$OverlayView;
 
@@ -140,7 +140,7 @@
 
     invoke-virtual {v0}, Lcom/gnsj/GnsjBridge$OverlayView;->bringToFront()V
 
-    .line 87
+    .line 108
     :goto_0
     invoke-static {}, Lcom/gnsj/GnsjBridge;->access$000()Lcom/gnsj/GnsjBridge$OverlayView;
 
@@ -150,17 +150,17 @@
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    .line 90
+    .line 111
     goto :goto_1
 
-    .line 88
+    .line 109
     :catchall_0
     move-exception v0
 
-    .line 89
+    .line 110
     invoke-virtual {v0}, Ljava/lang/Throwable;->printStackTrace()V
 
-    .line 92
+    .line 113
     :goto_1
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$1;->val$h:Landroid/os/Handler;
 
@@ -168,6 +168,6 @@
 
     invoke-virtual {v0, p0, v1, v2}, Landroid/os/Handler;->postDelayed(Ljava/lang/Runnable;J)Z
 
-    .line 93
+    .line 114
     return-void
 .end method

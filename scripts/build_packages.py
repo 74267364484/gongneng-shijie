@@ -15,6 +15,7 @@ ALL_VARIANTS = [
     ('menu_zh',  'com.gnsj.menuzh', '功能世界-菜单汉化',   '0.7.6', 'menu_zh',  1),
     ('scav_en',  'com.gnsj.scav',   '功能世界-纯抹杀',     '0.7.6', 'scav_en',  2),
     ('scav_zh',  'com.gnsj.scavzh', '功能世界-纯抹杀汉化', '0.7.6', 'scav_zh',  2),
+    ('scav_beauty', 'com.gnsj.scavskin', '清道夫美化版', '0.7.6', 'scav_beauty', 2),
 ]
 # 支持命令行只构建指定 key，如: python3 build_packages.py menu_zh scav_zh
 ONLY = sys.argv[1:]
@@ -219,6 +220,27 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     act_txt = patch_activity(mode)
     assert ('StartWithoutPermission' in act_txt) == (mode == 1), f'activity StartWithoutPermission mismatch mode={mode}'
     write_fresh(act_smali_path, act_txt)
+
+    # data.unity3d 与图标按变体还原/替换（防跨变体污染与硬链接覆写 SRC_BASE）
+    clean_bundle_src = SRC_BASE + '/assets/bin/Data/data.unity3d'
+    b_bundle_dst = BUILD + '/assets/bin/Data/data.unity3d'
+    copy_fresh(clean_bundle_src, b_bundle_dst)
+    import glob as _glob, hashlib as _hl
+    for ic_rel in _glob.glob('res/mipmap-*/app_icon*.png', root_dir=SRC_BASE):
+        b_ic = os.path.join(BUILD, ic_rel)
+        s_ic_clean = os.path.join(SRC_BASE, ic_rel)
+        if os.path.exists(s_ic_clean) and os.path.exists(b_ic):
+            copy_fresh(s_ic_clean, b_ic)
+    b_credits = BUILD + '/assets/gnsj_beauty_credits.txt'
+    if key == 'scav_beauty':
+        copy_fresh(ROOT + '/gnsj/beauty_dist/data.unity3d', b_bundle_dst)
+        write_fresh(b_credits, open(ROOT + '/gnsj/beauty_dist/gnsj_beauty_credits.txt', encoding='utf-8').read())
+        icon_root = ROOT + '/gnsj/beauty_dist/icons'
+        for ic_rel in _glob.glob('mipmap-*/app_icon*.png', root_dir=icon_root):
+            copy_fresh(os.path.join(icon_root, ic_rel), os.path.join(BUILD, 'res', ic_rel))
+        print('Beauty package: patched data.unity3d, custom icons, credits placed', flush=True)
+    else:
+        if os.path.exists(b_credits): os.remove(b_credits)
     yml = re.sub(r'versionCode:\s*\d+', f'versionCode: {VERSION_CODE}', yml0)
     yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
     write_fresh(BUILD + '/apktool.yml', yml)
@@ -260,6 +282,19 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     assert b'nativeOnlineRefresh' in c15, f'{key} missing nativeOnlineRefresh java method'
     assert b'nativeFillRoster' in c15 and b'nativeSelectScavTarget' in c15, f'{key} missing roster java native methods' 
     assert str(a.version_name) == '0.7.6' and int(a.version_code) == VERSION_CODE, f'bad version {a.version_name} {a.version_code}'
+    du_info = z.getinfo('assets/bin/Data/data.unity3d')
+    assert du_info.compress_type == 0, f'{key} data.unity3d must be STORED (compress_type==0), got {du_info.compress_type}'
+    du_sha = _hl.sha256(z.read('assets/bin/Data/data.unity3d')).hexdigest()
+    if key == 'scav_beauty':
+        want_sha = _hl.sha256(open(ROOT + '/gnsj/beauty_dist/data.unity3d','rb').read()).hexdigest()
+        assert du_sha == want_sha, f'beauty APK bundle sha mismatch {du_sha} != {want_sha}'
+        assert b'nativeToggleBeautyGfx' in c15 and b'nativeBeautySupported' in c15, f'beauty classes15 missing beauty gfx methods'
+        assert _hl.sha256(z.read('lib/arm64-v8a/libLITEAPKS.COM.so')).hexdigest() == _hl.sha256(open(so_src,'rb').read()).hexdigest()
+        xt_now = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
+        assert pkg == 'com.gnsj.scavskin' and '清道夫美化版' in xt_now, f'beauty manifest label mismatch'
+    else:
+        clean_sha = _hl.sha256(open(clean_bundle_src,'rb').read()).hexdigest()
+        assert du_sha == clean_sha, f'{key} bundle was unexpectedly modified!'
     assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
     xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
     assert 'usesCleartextTraffic' in xmltree and '="0.7.6"' in xmltree, 'manifest cleartext or versionName wrong'

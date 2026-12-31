@@ -29,6 +29,9 @@
 
 #include "dobby.h"
 #include "features.hpp"
+#ifndef BEAUTY_GFX
+#define BEAUTY_GFX 0
+#endif
 
 #ifndef MODE_SCAV
 #define MODE_SCAV 0
@@ -2025,6 +2028,99 @@ static void tick_post_online_refresh() {
 #endif
 }
 
+// ---------------- 清道夫美化版专属：本地光影美化（纯本地渲染设置，0 新增 Dobby hook，不动碰撞/弹道/网络） ----------------
+static std::atomic<bool> g_beauty_gfx_on{true};
+static std::atomic<bool> s_beauty_gfx_need_apply{true};
+static std::atomic<int> s_beauty_gfx_apply_calls{0};
+
+#if BEAUTY_GFX
+struct BtyColor { float r, g, b, a; };
+static MRef M_lgt_get_type, M_lgt_get_int, M_lgt_set_int, M_lgt_get_col, M_lgt_set_col;
+static MRef M_qs_set_aniso, M_qs_set_sdist, M_qs_set_sres;
+static void* c_lgt_class_for_find = nullptr;
+static void* s_bty_sun = nullptr;
+static float s_bty_orig_int = 1.0f;
+static BtyColor s_bty_orig_col = {1.0f, 1.0f, 1.0f, 1.0f};
+static void* s_bty_applied_ptr = nullptr;
+#endif
+
+// 仅在 Unity 主线程调用（动作队列消费后或 EventSystem.Update 主线程帧内）
+static void apply_beauty_gfx_state_main(bool force) {
+    s_beauty_gfx_apply_calls.fetch_add(1, std::memory_order_relaxed);
+#if BEAUTY_GFX && !defined(TEST_HARNESS)
+    bool on = g_beauty_gfx_on.load();
+    if (!on) {
+        if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(1, M_qs_set_aniso.mi);
+        if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(50.0f, M_qs_set_sdist.mi);
+        if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(1, M_qs_set_sres.mi);
+        if (valid_obj(s_bty_sun) && M_lgt_set_int.ptr && M_lgt_set_col.ptr) {
+            ((void (*)(void*, float, const void*))M_lgt_set_int.ptr)(s_bty_sun, s_bty_orig_int, M_lgt_set_int.mi);
+            BtyColor oc = s_bty_orig_col;
+            ((void (*)(void*, BtyColor*, const void*))M_lgt_set_col.ptr)(s_bty_sun, &oc, M_lgt_set_col.mi);
+        }
+        s_bty_applied_ptr = nullptr;
+        logf("Beauty GFX: switched OFF and restored original lighting/quality settings");
+        return;
+    }
+
+    if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(2, M_qs_set_aniso.mi);
+    if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(95.0f, M_qs_set_sdist.mi);
+    if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(2, M_qs_set_sres.mi);
+
+    if (!M_res_findall.ptr || !c_lgt_class_for_find || !p_cls_type || !p_type_obj || !M_lgt_get_type.ptr) return;
+    void* ty = (void*)p_cls_type(c_lgt_class_for_find);
+    void* tyObj = ty ? p_type_obj(ty) : nullptr;
+    if (!tyObj) return;
+    void* arr = ((void* (*)(void*, const void*))M_res_findall.ptr)(tyObj, M_res_findall.mi);
+    if (!arr) return;
+    int len = *(int*)((char*)arr + 0x18);
+    void* dirLight = nullptr;
+    for (int i = 0; i < len; i++) {
+        void* l = *(void**)((char*)arr + 0x20 + i * sizeof(void*));
+        if (!valid_obj(l)) continue;
+        int lt = ((int (*)(void*, const void*))M_lgt_get_type.ptr)(l, M_lgt_get_type.mi);
+        if (lt == 1) { dirLight = l; break; }
+    }
+    if (!dirLight) return;
+
+    if (dirLight != s_bty_sun) {
+        s_bty_sun = dirLight;
+        if (M_lgt_get_int.ptr) s_bty_orig_int = ((float (*)(void*, const void*))M_lgt_get_int.ptr)(dirLight, M_lgt_get_int.mi);
+        BtyColor c = {1,1,1,1};
+        if (M_lgt_get_col.ptr) ((void (*)(void*, BtyColor*, const void*))M_lgt_get_col.ptr)(dirLight, &c, M_lgt_get_col.mi);
+        s_bty_orig_col = c;
+    }
+    if (dirLight != s_bty_applied_ptr || force) {
+        float boostInt = s_bty_orig_int * 1.20f;
+        if (boostInt > 2.2f) boostInt = 2.2f;
+        if (M_lgt_set_int.ptr) ((void (*)(void*, float, const void*))M_lgt_set_int.ptr)(dirLight, boostInt, M_lgt_set_int.mi);
+        BtyColor nc = {
+            s_bty_orig_col.r * 0.65f + 1.00f * 0.35f,
+            s_bty_orig_col.g * 0.65f + 0.95f * 0.35f,
+            s_bty_orig_col.b * 0.65f + 0.86f * 0.35f,
+            1.0f
+        };
+        if (M_lgt_set_col.ptr) ((void (*)(void*, BtyColor*, const void*))M_lgt_set_col.ptr)(dirLight, &nc, M_lgt_set_col.mi);
+        s_bty_applied_ptr = dirLight;
+        logf("Beauty GFX: applied ON preset (sun warm boost, aniso ForceEnable, shadowDist 95, shadowRes High)");
+    }
+#else
+    (void)force;
+#endif
+}
+
+static void tick_beauty_gfx_main() {
+    static long long s_last_bty_tick = 0;
+    long long t = now_ms();
+    if (t - s_last_bty_tick < 1500) return;
+    s_last_bty_tick = t;
+    if (!g_core_ready.load()) return;
+    bool need = s_beauty_gfx_need_apply.exchange(false);
+    if (need || g_beauty_gfx_on.load()) {
+        apply_beauty_gfx_state_main(false);
+    }
+}
+
 // ---------------- Hooks ----------------// ---------------- Hooks ----------------
 // Dobby 对返回值 int 的函数用对应签名
 static int h_il2cpp_init_wrap(const char* name) {
@@ -3059,6 +3155,21 @@ static void do_main_init(void* anyPlayer) {
     O_mc_ipInput = FO(c_mc_menucontrol, "ipInput");
     O_mc_serverListLoading = FO(c_mc_menucontrol, "serverListLoading");
     O_mc_serverListRefresh = FO(c_mc_menucontrol, "serverListRefresh");
+#if BEAUTY_GFX
+    {
+        void* c_lgt = find_class("UnityEngine", "Light");
+        c_lgt_class_for_find = c_lgt;
+        M_lgt_get_type = RM(c_lgt, "get_type", 0);
+        M_lgt_get_int = RM(c_lgt, "get_intensity", 0);
+        M_lgt_set_int = RM(c_lgt, "set_intensity", 1);
+        M_lgt_get_col = RM(c_lgt, "get_color_Injected", 1);
+        M_lgt_set_col = RM(c_lgt, "set_color_Injected", 1);
+        void* c_qs = find_class("UnityEngine", "QualitySettings");
+        M_qs_set_aniso = RM(c_qs, "set_anisotropicFiltering", 1);
+        M_qs_set_sdist = RM(c_qs, "set_shadowDistance", 1);
+        M_qs_set_sres = RM(c_qs, "set_shadowResolution", 1);
+    }
+#endif
 
     g_stage = 11;
 #if !MODE_SCAV
@@ -3143,6 +3254,10 @@ static void h_EventSystemUpdate(void* self, const void* m) {
             apply_scav_selection_main((uint32_t)(-a - 1000)); // 表行勾选：编码 -(netId + 1000)
             continue;
         }
+        if (a == 9007) {
+            apply_beauty_gfx_state_main(true);
+            continue;
+        }
         if (a == 9006) {
             request_online_refresh_main(); // 悬浮“解封/刷新联机”按钮 -> 已在 Unity 主线程执行
             continue;
@@ -3208,6 +3323,7 @@ static void h_EventSystemUpdate(void* self, const void* m) {
         clear_local_ban_and_restore_online();
     }
     tick_post_online_refresh();
+    tick_beauty_gfx_main();
 
     if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 220) {
         g_last_scav_fire = t; scav_fire_once();
@@ -3476,7 +3592,23 @@ extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnlineRefresh(J
     // 任意线程调用安全：只压动作队列，由 Unity 主线程 EventSystem.Update 消费执行
     push_action(9006);
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBtnTitle(JNIEnv* env, jclass) {
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeBeautySupported(JNIEnv*, jclass) {
+    return BEAUTY_GFX ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeGetBeautyGfxOn(JNIEnv*, jclass) {
+    return g_beauty_gfx_on.load() ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSetBeautyGfxInitial(JNIEnv*, jclass, jboolean on) {
+    g_beauty_gfx_on.store(on == JNI_TRUE);
+    s_beauty_gfx_need_apply.store(true);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeToggleBeautyGfx(JNIEnv*, jclass) {
+    bool cur = g_beauty_gfx_on.load();
+    g_beauty_gfx_on.store(!cur);
+    s_beauty_gfx_need_apply.store(true);
+    if (BEAUTY_GFX) push_action(9007);
+}extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBtnTitle(JNIEnv* env, jclass) {
     const char* t = MENU_ZH ? "抹杀" : "SCAV KILL";
     return env->NewStringUTF(t);
 }

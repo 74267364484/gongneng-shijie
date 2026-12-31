@@ -28,6 +28,19 @@ public class GnsjBridge {
     private static native int nativeGetSelfHp();
     private static native void nativeSelectScavTarget(int netId);
     private static native void nativeClearScavTarget();
+    private static native boolean nativeBeautySupported();
+    private static native boolean nativeGetBeautyGfxOn();
+    private static native void nativeToggleBeautyGfx();
+    private static native void nativeSetBeautyGfxInitial(boolean on);
+    private static volatile int sBeautySupported = -1;
+    private static boolean isBeautySupported() {
+        if (sBeautySupported == -1) {
+            boolean b = false;
+            try { b = nativeBeautySupported(); } catch (Throwable t) { b = false; }
+            sBeautySupported = b ? 1 : 0;
+        }
+        return sBeautySupported == 1;
+    }
     private static native String nativeGetBtnTitle();
     private static native String nativeGetTargetLabel();
     private static native String nativeGetModeLabel();
@@ -60,6 +73,14 @@ public class GnsjBridge {
             try {
                 android.content.SharedPreferences sp = act.getSharedPreferences("gnsj_scav_devid", 0);
                 nativeSetDevIdConfig(sp.getInt("mode", 0), sp.getString("custom", ""));
+            } catch (Throwable ignored) {}
+        }
+        if (mode == 2) {
+            try {
+                if (isBeautySupported()) {
+                    android.content.SharedPreferences bsp = act.getSharedPreferences("gnsj_beauty_gfx", 0);
+                    nativeSetBeautyGfxInitial(bsp.getBoolean("on", true));
+                }
             } catch (Throwable ignored) {}
         }
 
@@ -120,6 +141,7 @@ public class GnsjBridge {
         private final RectF rDevRnd = new RectF();
         private final RectF rDevCus = new RectF();
         private final RectF rRefresh = new RectF();
+        private final RectF rBeauty = new RectF();
 
         // 玩家 HP/ID 表状态（只读 native 快照，翻页在本地即时完成）
         private static final int R_STRIDE = 10;
@@ -198,6 +220,8 @@ public class GnsjBridge {
             rDevCus.set(128 * dp, 173 * dp, 240 * dp, 201 * dp);
             if (mode == 2) {
                 rRefresh.set(12 * dp, 207 * dp, 240 * dp, 235 * dp);
+                if (isBeautySupported()) rBeauty.set(12 * dp, 241 * dp, 240 * dp, 269 * dp);
+                else rBeauty.set(0, 0, 0, 0);
                 layoutRoster();
             } else {
                 float wPx = getWidth();
@@ -266,6 +290,22 @@ public class GnsjBridge {
             updateRects();
             float x = e.getX(), y = e.getY();
             int act = e.getActionMasked();
+
+            // 光影美化开关（仅美化包 nativeBeautySupported()=true 时出现）
+            if (rBeauty.width() > 0 && rBeauty.contains(x, y)) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    try {
+                        nativeToggleBeautyGfx();
+                        boolean bOn = nativeGetBeautyGfxOn();
+                        getContext().getSharedPreferences("gnsj_beauty_gfx", 0).edit().putBoolean("on", bOn).apply();
+                        android.widget.Toast.makeText(getContext(),
+                            bOn ? "光影美化已开启（暖阳/阴影增强/各向异性过滤）" : "光影美化已关闭（已恢复原版光照参数）",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                    postInvalidate();
+                }
+                return true;
+            }
 
             // 解封刷新按钮两种模式都可点
             if (rRefresh.contains(x, y)) {
@@ -551,6 +591,12 @@ public class GnsjBridge {
                     String cl = nativeGetDevCusLabel();
                     drawButton(c, rDevCus, 0xD91E2630, 0xFFBA68C8, cl == null ? "" : cl, 10f);
                     drawButton(c, rRefresh, 0xE6156C43, 0xFF80CBC4, "解封并刷新联机", 11.5f);
+                    if (rBeauty.width() > 0) {
+                        boolean bOn = true;
+                        try { bOn = nativeGetBeautyGfxOn(); } catch (Throwable ignored) {}
+                        drawButton(c, rBeauty, bOn ? 0xE64A3410 : 0xD92A3038, bOn ? 0xFFFFD54F : 0xFF90A4AE,
+                                bOn ? "光影美化: 开" : "光影美化: 关", 11f);
+                    }
                     drawRosterPanel(c);
                 } else {
                     updateRects();

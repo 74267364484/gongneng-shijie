@@ -55,6 +55,8 @@
 
 .field private final rAuto:Landroid/graphics/RectF;
 
+.field private final rBeauty:Landroid/graphics/RectF;
+
 .field private final rBuf:[F
 
 .field private final rClearSel:Landroid/graphics/RectF;
@@ -114,24 +116,24 @@
 .method public constructor <init>(Landroid/content/Context;I)V
     .locals 11
 
-    .line 151
+    .line 173
     invoke-direct {p0, p1}, Landroid/view/View;-><init>(Landroid/content/Context;)V
 
-    .line 102
+    .line 123
     const/16 p1, 0x1a48
 
     new-array p1, p1, [F
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    .line 103
+    .line 124
     const/16 p1, 0x50
 
     new-array p1, p1, [Ljava/lang/String;
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->labels:[Ljava/lang/String;
 
-    .line 105
+    .line 126
     new-instance p1, Landroid/graphics/Paint;
 
     const/4 v0, 0x1
@@ -140,222 +142,229 @@
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBox:Landroid/graphics/Paint;
 
-    .line 106
+    .line 127
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    .line 107
+    .line 128
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
 
-    .line 108
+    .line 129
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1}, Landroid/graphics/Paint;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pHpBg:Landroid/graphics/Paint;
 
-    .line 109
+    .line 130
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pHp:Landroid/graphics/Paint;
 
-    .line 110
+    .line 131
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
-    .line 111
+    .line 132
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pTextBg:Landroid/graphics/Paint;
 
-    .line 112
+    .line 133
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnBg:Landroid/graphics/Paint;
 
-    .line 113
+    .line 134
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
-    .line 114
+    .line 135
     new-instance p1, Landroid/graphics/Paint;
 
     invoke-direct {p1, v0}, Landroid/graphics/Paint;-><init>(I)V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
-    .line 116
+    .line 137
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
 
-    .line 117
+    .line 138
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
 
-    .line 118
+    .line 139
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
 
-    .line 119
+    .line 140
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
 
-    .line 120
+    .line 141
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
 
-    .line 121
+    .line 142
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
 
-    .line 122
+    .line 143
     new-instance p1, Landroid/graphics/RectF;
 
     invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
-    .line 127
+    .line 144
+    new-instance p1, Landroid/graphics/RectF;
+
+    invoke-direct {p1}, Landroid/graphics/RectF;-><init>()V
+
+    iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    .line 149
     const/16 p1, 0x280
 
     new-array p1, p1, [F
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
-    .line 128
+    .line 150
     const/16 p1, 0x40
 
     new-array p1, p1, [Ljava/lang/String;
 
     iput-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rNames:[Ljava/lang/String;
 
-    .line 129
+    .line 151
     const/4 p1, 0x0
 
     iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rCount:I
 
-    .line 130
+    .line 152
     const/4 v1, -0x1
 
     iput v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rSelfHp:I
 
-    .line 131
+    .line 153
     const-wide/16 v2, 0x0
 
     iput-wide v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rLastFetch:J
 
-    .line 132
+    .line 154
     iput-boolean v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
-    .line 133
+    .line 155
     iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    .line 134
+    .line 156
     const/4 v2, 0x6
 
     iput v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
-    .line 135
+    .line 157
     const/4 v2, 0x0
 
     iput v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsTop:F
 
     iput v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsBottom:F
 
-    .line 136
+    .line 158
     const/high16 v2, -0x40800000    # -1.0f
 
     iput v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     iput v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    .line 137
+    .line 159
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
-    .line 138
+    .line 160
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterHdr:Landroid/graphics/RectF;
 
-    .line 139
+    .line 161
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rSelfBox:Landroid/graphics/RectF;
 
-    .line 140
+    .line 162
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rClearSel:Landroid/graphics/RectF;
 
-    .line 141
+    .line 163
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
 
-    .line 142
+    .line 164
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageNext:Landroid/graphics/RectF;
 
-    .line 143
+    .line 165
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageInfo:Landroid/graphics/RectF;
 
-    .line 144
+    .line 166
     new-instance v3, Landroid/graphics/RectF;
 
     invoke-direct {v3}, Landroid/graphics/RectF;-><init>()V
@@ -394,17 +403,17 @@
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowRects:[Landroid/graphics/RectF;
 
-    .line 148
+    .line 170
     new-instance v2, Landroid/graphics/RectF;
 
     invoke-direct {v2}, Landroid/graphics/RectF;-><init>()V
 
     iput-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTmp:Landroid/graphics/RectF;
 
-    .line 152
+    .line 174
     iput p2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
 
-    .line 153
+    .line 175
     invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getResources()Landroid/content/res/Resources;
 
     move-result-object p2
@@ -417,26 +426,26 @@
 
     iput p2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    .line 154
+    .line 176
     invoke-virtual {p0, p1}, Lcom/gnsj/GnsjBridge$OverlayView;->setWillNotDraw(Z)V
 
-    .line 155
+    .line 177
     invoke-virtual {p0, p1}, Lcom/gnsj/GnsjBridge$OverlayView;->setFocusable(Z)V
 
-    .line 156
+    .line 178
     invoke-virtual {p0, p1}, Lcom/gnsj/GnsjBridge$OverlayView;->setClickable(Z)V
 
-    .line 157
+    .line 179
     invoke-virtual {p0, p1}, Lcom/gnsj/GnsjBridge$OverlayView;->setBackgroundColor(I)V
 
-    .line 159
+    .line 181
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBox:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->STROKE:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 160
+    .line 182
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBox:Landroid/graphics/Paint;
 
     iget p2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -447,14 +456,14 @@
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 162
+    .line 184
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->STROKE:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 163
+    .line 185
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
     const p2, 0x3f8ccccd    # 1.1f
@@ -465,14 +474,14 @@
 
     invoke-virtual {p1, v3}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 165
+    .line 187
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->STROKE:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 166
+    .line 188
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
 
     const/high16 p2, 0x3fc00000    # 1.5f
@@ -483,42 +492,42 @@
 
     invoke-virtual {p1, v3}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 167
+    .line 189
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
 
     const p2, -0x19000001
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 169
+    .line 191
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pHpBg:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->FILL:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 170
+    .line 192
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pHpBg:Landroid/graphics/Paint;
 
     const/high16 p2, -0x67000000
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 172
+    .line 194
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pHp:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->FILL:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 174
+    .line 196
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->FILL:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 175
+    .line 197
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
     const/high16 p2, 0x41280000    # 10.5f
@@ -529,33 +538,33 @@
 
     invoke-virtual {p1, v3}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 176
+    .line 198
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
     invoke-virtual {p1, v0}, Landroid/graphics/Paint;->setFakeBoldText(Z)V
 
-    .line 178
+    .line 200
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pTextBg:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->FILL:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 179
+    .line 201
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pTextBg:Landroid/graphics/Paint;
 
     const/high16 p2, -0x78000000
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 181
+    .line 203
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->STROKE:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 182
+    .line 204
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     iget p2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -564,46 +573,46 @@
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 184
+    .line 206
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Style;->FILL:Landroid/graphics/Paint$Style;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setStyle(Landroid/graphics/Paint$Style;)V
 
-    .line 185
+    .line 207
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {p1, v1}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 186
+    .line 208
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {p1, v0}, Landroid/graphics/Paint;->setFakeBoldText(Z)V
 
-    .line 187
+    .line 209
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     sget-object p2, Landroid/graphics/Paint$Align;->CENTER:Landroid/graphics/Paint$Align;
 
     invoke-virtual {p1, p2}, Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
 
-    .line 189
+    .line 211
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->updateRects()V
 
-    .line 190
+    .line 212
     return-void
 .end method
 
 .method private dirStr(F)Ljava/lang/String;
     .locals 3
 
-    .line 564
+    .line 610
     invoke-static {p1}, Ljava/lang/Math;->abs(F)F
 
     move-result v0
 
-    .line 565
+    .line 611
     const/high16 v1, 0x41400000    # 12.0f
 
     cmpg-float v1, v0, v1
@@ -614,7 +623,7 @@
 
     return-object p1
 
-    .line 566
+    .line 612
     :cond_0
     const/high16 v1, 0x43280000    # 168.0f
 
@@ -626,7 +635,7 @@
 
     return-object p1
 
-    .line 567
+    .line 613
     :cond_1
     new-instance v1, Ljava/lang/StringBuilder;
 
@@ -674,12 +683,12 @@
 .method private drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
     .locals 3
 
-    .line 439
+    .line 479
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnBg:Landroid/graphics/Paint;
 
     invoke-virtual {v0, p3}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 440
+    .line 480
     iget p3, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v0, 0x41000000    # 8.0f
@@ -694,12 +703,12 @@
 
     invoke-virtual {p1, p2, p3, v1, v2}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 441
+    .line 481
     iget-object p3, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     invoke-virtual {p3, p4}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 442
+    .line 482
     iget p3, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr p3, v0
@@ -712,17 +721,17 @@
 
     invoke-virtual {p1, p2, p3, p4, v0}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 443
+    .line 483
     invoke-direct {p0, p1, p2, p5, p6}, Lcom/gnsj/GnsjBridge$OverlayView;->drawCentered(Landroid/graphics/Canvas;Landroid/graphics/RectF;Ljava/lang/String;F)V
 
-    .line 444
+    .line 484
     return-void
 .end method
 
 .method private drawCentered(Landroid/graphics/Canvas;Landroid/graphics/RectF;Ljava/lang/String;F)V
     .locals 2
 
-    .line 431
+    .line 471
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -731,14 +740,14 @@
 
     invoke-virtual {v0, p4}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 432
+    .line 472
     iget-object p4, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     sget-object v0, Landroid/graphics/Paint$Align;->CENTER:Landroid/graphics/Paint$Align;
 
     invoke-virtual {p4, v0}, Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
 
-    .line 433
+    .line 473
     invoke-virtual {p2}, Landroid/graphics/RectF;->width()F
 
     move-result p4
@@ -755,7 +764,7 @@
 
     move-result-object p3
 
-    .line 434
+    .line 474
     invoke-virtual {p2}, Landroid/graphics/RectF;->centerY()F
 
     move-result p4
@@ -780,7 +789,7 @@
 
     sub-float/2addr p4, v0
 
-    .line 435
+    .line 475
     invoke-virtual {p2}, Landroid/graphics/RectF;->centerX()F
 
     move-result p2
@@ -789,14 +798,14 @@
 
     invoke-virtual {p1, p3, p2, p4, v0}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 436
+    .line 476
     return-void
 .end method
 
 .method private drawRosterPanel(Landroid/graphics/Canvas;)V
     .locals 36
 
-    .line 571
+    .line 617
     move-object/from16 v8, p0
 
     move-object/from16 v9, p1
@@ -805,7 +814,7 @@
 
     move-result-wide v0
 
-    .line 572
+    .line 618
     iget-wide v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rLastFetch:J
 
     sub-long v2, v0, v2
@@ -824,24 +833,24 @@
 
     if-nez v2, :cond_1
 
-    .line 573
+    .line 619
     :cond_0
     iput-wide v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rLastFetch:J
 
-    .line 575
+    .line 621
     :try_start_0
     iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rNames:[Ljava/lang/String;
 
-    invoke-static {v0, v1}, Lcom/gnsj/GnsjBridge;->access$1800([F[Ljava/lang/String;)I
+    invoke-static {v0, v1}, Lcom/gnsj/GnsjBridge;->access$2100([F[Ljava/lang/String;)I
 
     move-result v0
 
     iput v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rCount:I
 
-    .line 576
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1900()I
+    .line 622
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$2200()I
 
     move-result v0
 
@@ -851,20 +860,20 @@
 
     goto :goto_0
 
-    .line 577
+    .line 623
     :catchall_0
     move-exception v0
 
     :goto_0
     nop
 
-    .line 579
+    .line 625
     :cond_1
     invoke-direct/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->totalPages()I
 
     move-result v0
 
-    .line 580
+    .line 626
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
     const/4 v10, 0x0
@@ -873,7 +882,7 @@
 
     iput v10, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    .line 581
+    .line 627
     :cond_2
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
@@ -883,11 +892,11 @@
 
     iput v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    .line 583
+    .line 629
     :cond_3
     nop
 
-    .line 584
+    .line 630
     move v1, v10
 
     :goto_1
@@ -899,7 +908,7 @@
 
     if-ge v1, v11, :cond_5
 
-    .line 585
+    .line 631
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     mul-int/lit8 v3, v1, 0xa
@@ -916,13 +925,13 @@
 
     goto :goto_2
 
-    .line 584
+    .line 630
     :cond_4
     add-int/lit8 v1, v1, 0x1
 
     goto :goto_1
 
-    .line 588
+    .line 634
     :cond_5
     move v13, v10
 
@@ -933,7 +942,7 @@
 
     invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 589
+    .line 635
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
     iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -950,7 +959,7 @@
 
     invoke-virtual {v9, v1, v2, v4, v5}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 590
+    .line 636
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     if-eqz v13, :cond_6
@@ -965,7 +974,7 @@
     :goto_3
     invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 591
+    .line 637
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     const v2, 0x3fe66666    # 1.8f
@@ -976,7 +985,7 @@
 
     invoke-virtual {v1, v4}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 592
+    .line 638
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
     iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -991,14 +1000,14 @@
 
     invoke-virtual {v9, v1, v2, v4, v3}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 594
+    .line 640
     iget-boolean v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
     const-string v2, "\u73a9\u5bb6HP/ID\u8868("
 
     if-eqz v1, :cond_7
 
-    .line 595
+    .line 641
     new-instance v1, Ljava/lang/StringBuilder;
 
     invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
@@ -1027,7 +1036,7 @@
 
     goto :goto_4
 
-    .line 596
+    .line 642
     :cond_7
     new-instance v1, Ljava/lang/StringBuilder;
 
@@ -1055,7 +1064,7 @@
 
     move-object v6, v1
 
-    .line 597
+    .line 643
     :goto_4
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterHdr:Landroid/graphics/RectF;
 
@@ -1081,14 +1090,14 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 598
+    .line 644
     iget-boolean v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
     if-nez v1, :cond_9
 
     return-void
 
-    .line 600
+    .line 646
     :cond_9
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rSelfBox:Landroid/graphics/RectF;
 
@@ -1138,7 +1147,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 601
+    .line 647
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rClearSel:Landroid/graphics/RectF;
 
     const-string v6, "\u53d6\u6d88\u52fe\u9009"
@@ -1151,7 +1160,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 603
+    .line 649
     move v7, v10
 
     :goto_7
@@ -1159,7 +1168,7 @@
 
     if-ge v7, v1, :cond_25
 
-    .line 604
+    .line 650
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
     iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
@@ -1168,7 +1177,7 @@
 
     add-int/2addr v1, v7
 
-    .line 605
+    .line 651
     if-ltz v1, :cond_24
 
     iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rCount:I
@@ -1183,18 +1192,18 @@
 
     goto/16 :goto_1a
 
-    .line 606
+    .line 652
     :cond_b
     mul-int/lit8 v2, v1, 0xa
 
-    .line 607
+    .line 653
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     aget v3, v3, v2
 
     float-to-int v3, v3
 
-    .line 608
+    .line 654
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v5, v2, 0x1
@@ -1203,7 +1212,7 @@
 
     float-to-int v15, v4
 
-    .line 609
+    .line 655
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v5, v2, 0x2
@@ -1227,7 +1236,7 @@
     :goto_8
     const/16 v16, 0x1
 
-    .line 610
+    .line 656
     :goto_9
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
@@ -1235,14 +1244,14 @@
 
     aget v17, v4, v5
 
-    .line 611
+    .line 657
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v5, v2, 0x4
 
     aget v6, v4, v5
 
-    .line 612
+    .line 658
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v5, v2, 0x5
@@ -1251,7 +1260,7 @@
 
     float-to-int v5, v4
 
-    .line 613
+    .line 659
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v18, v2, 0x6
@@ -1269,7 +1278,7 @@
     :cond_e
     move/from16 v18, v10
 
-    .line 614
+    .line 660
     :goto_a
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
@@ -1279,19 +1288,19 @@
 
     float-to-int v4, v4
 
-    .line 615
+    .line 661
     iget-object v10, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     add-int/lit8 v2, v2, 0x8
 
     aget v10, v10, v2
 
-    .line 616
+    .line 662
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRowRects:[Landroid/graphics/RectF;
 
     aget-object v2, v2, v7
 
-    .line 617
+    .line 663
     invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
 
     move-result v20
@@ -1308,7 +1317,7 @@
 
     goto/16 :goto_1a
 
-    .line 619
+    .line 665
     :cond_f
     iget-object v11, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnBg:Landroid/graphics/Paint;
 
@@ -1326,7 +1335,7 @@
 
     invoke-virtual {v11, v12}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 620
+    .line 666
     iget v11, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v12, 0x40c00000    # 6.0f
@@ -1341,7 +1350,7 @@
 
     invoke-virtual {v9, v2, v11, v14, v12}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 621
+    .line 667
     iget-object v11, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     if-eqz v18, :cond_11
@@ -1356,7 +1365,7 @@
     :goto_c
     invoke-virtual {v11, v12}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 622
+    .line 668
     iget-object v11, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     if-eqz v18, :cond_12
@@ -1375,7 +1384,7 @@
 
     invoke-virtual {v11, v12}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 623
+    .line 669
     iget v11, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v12, 0x40c00000    # 6.0f
@@ -1390,7 +1399,7 @@
 
     invoke-virtual {v9, v2, v11, v14, v12}, Landroid/graphics/Canvas;->drawRoundRect(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V
 
-    .line 626
+    .line 672
     iget v11, v2, Landroid/graphics/RectF;->left:F
 
     const/high16 v12, 0x41500000    # 13.0f
@@ -1405,7 +1414,7 @@
 
     move-result v12
 
-    .line 627
+    .line 673
     iget-object v14, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     if-eqz v18, :cond_13
@@ -1426,7 +1435,7 @@
     :goto_e
     invoke-virtual {v14, v4}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 628
+    .line 674
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnStroke:Landroid/graphics/Paint;
 
     const v14, 0x3fcccccd    # 1.6f
@@ -1439,7 +1448,7 @@
 
     invoke-virtual {v4, v6}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 629
+    .line 675
     const/high16 v4, 0x40d00000    # 6.5f
 
     iget v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -1450,17 +1459,17 @@
 
     invoke-virtual {v9, v11, v12, v6, v4}, Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
 
-    .line 630
+    .line 676
     if-eqz v18, :cond_14
 
-    .line 631
+    .line 677
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnBg:Landroid/graphics/Paint;
 
     const/16 v14, -0x48b3
 
     invoke-virtual {v4, v14}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 632
+    .line 678
     const v4, 0x40733333    # 3.8f
 
     iget v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -1473,11 +1482,11 @@
 
     goto :goto_f
 
-    .line 630
+    .line 676
     :cond_14
     const/16 v14, -0x48b3
 
-    .line 635
+    .line 681
     :goto_f
     iget v4, v2, Landroid/graphics/RectF;->left:F
 
@@ -1489,7 +1498,7 @@
 
     add-float/2addr v11, v4
 
-    .line 636
+    .line 682
     iget v4, v2, Landroid/graphics/RectF;->top:F
 
     const/high16 v6, 0x3fc00000    # 1.5f
@@ -1510,7 +1519,7 @@
 
     add-float/2addr v6, v14
 
-    .line 637
+    .line 683
     iget v12, v2, Landroid/graphics/RectF;->top:F
 
     const/high16 v14, 0x41880000    # 17.0f
@@ -1535,21 +1544,21 @@
 
     add-float/2addr v0, v13
 
-    .line 640
+    .line 686
     iget-object v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     sget-object v14, Landroid/graphics/Paint$Align;->LEFT:Landroid/graphics/Paint$Align;
 
     invoke-virtual {v13, v14}, Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
 
-    .line 641
+    .line 687
     iget-object v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/4 v14, 0x1
 
     invoke-virtual {v13, v14}, Landroid/graphics/Paint;->setFakeBoldText(Z)V
 
-    .line 642
+    .line 688
     iget-object v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/high16 v22, 0x41380000    # 11.5f
@@ -1560,7 +1569,7 @@
 
     invoke-virtual {v13, v14}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 643
+    .line 689
     iget-object v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/4 v14, 0x1
@@ -1577,7 +1586,7 @@
     :goto_10
     invoke-virtual {v13, v14}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 644
+    .line 690
     iget-object v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rNames:[Ljava/lang/String;
 
     aget-object v13, v13, v1
@@ -1593,7 +1602,7 @@
 
     aget-object v1, v13, v1
 
-    .line 645
+    .line 691
     :goto_11
     const/high16 v13, 0x42d80000    # 108.0f
 
@@ -1605,7 +1614,7 @@
 
     move-result-object v1
 
-    .line 646
+    .line 692
     add-float/2addr v4, v6
 
     const/high16 v13, 0x3f000000    # 0.5f
@@ -1630,12 +1639,12 @@
 
     sub-float v6, v4, v6
 
-    .line 647
+    .line 693
     iget-object v14, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v9, v1, v11, v6, v14}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 648
+    .line 694
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v6, v1}, Landroid/graphics/Paint;->measureText(Ljava/lang/String;)F
@@ -1652,7 +1661,7 @@
 
     add-float/2addr v1, v14
 
-    .line 649
+    .line 695
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     iget v14, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -1663,14 +1672,14 @@
 
     invoke-virtual {v6, v14}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 650
+    .line 696
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const v14, -0x7f2116
 
     invoke-virtual {v6, v14}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 651
+    .line 697
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v6}, Landroid/graphics/Paint;->descent()F
@@ -1689,7 +1698,7 @@
 
     sub-float v14, v4, v6
 
-    .line 652
+    .line 698
     new-instance v4, Ljava/lang/StringBuilder;
 
     invoke-direct {v4}, Ljava/lang/StringBuilder;-><init>()V
@@ -1712,7 +1721,7 @@
 
     invoke-virtual {v9, v3, v1, v14, v4}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 655
+    .line 701
     if-eqz v16, :cond_17
 
     const v1, -0x616162
@@ -1745,7 +1754,7 @@
 
     goto :goto_12
 
-    .line 656
+    .line 702
     :goto_13
     if-eqz v16, :cond_1a
 
@@ -1774,7 +1783,7 @@
 
     move/from16 v28, v1
 
-    .line 657
+    .line 703
     :goto_14
     const/high16 v1, 0x42600000    # 56.0f
 
@@ -1784,7 +1793,7 @@
 
     add-float v29, v11, v3
 
-    .line 658
+    .line 704
     iget v1, v2, Landroid/graphics/RectF;->top:F
 
     const/high16 v3, 0x41ac0000    # 21.5f
@@ -1805,7 +1814,7 @@
 
     add-float v31, v1, v4
 
-    .line 659
+    .line 705
     iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pHpBg:Landroid/graphics/Paint;
 
     move-object/from16 v1, p1
@@ -1834,19 +1843,19 @@
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawRect(FFFFLandroid/graphics/Paint;)V
 
-    .line 660
+    .line 706
     const/4 v1, 0x0
 
     cmpl-float v1, v28, v1
 
     if-lez v1, :cond_1b
 
-    .line 661
+    .line 707
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pHp:Landroid/graphics/Paint;
 
     invoke-virtual {v1, v13}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 662
+    .line 708
     sub-float v1, v29, v11
 
     mul-float v1, v1, v28
@@ -1865,7 +1874,7 @@
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawRect(FFFFLandroid/graphics/Paint;)V
 
-    .line 664
+    .line 710
     :cond_1b
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
@@ -1877,12 +1886,12 @@
 
     invoke-virtual {v1, v3}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 665
+    .line 711
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v1, v13}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 666
+    .line 712
     if-eqz v16, :cond_1c
 
     const-string v1, "\u9635\u4ea1"
@@ -1908,7 +1917,7 @@
 
     move-result-object v1
 
-    .line 667
+    .line 713
     :goto_15
     add-float/2addr v12, v0
 
@@ -1934,7 +1943,7 @@
 
     sub-float/2addr v12, v2
 
-    .line 668
+    .line 714
     iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v2, 0x40a00000    # 5.0f
@@ -1943,12 +1952,12 @@
 
     add-float v0, v29, v0
 
-    .line 669
+    .line 715
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v9, v1, v0, v12, v3}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 670
+    .line 716
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v3, v1}, Landroid/graphics/Paint;->measureText(Ljava/lang/String;)F
@@ -1965,7 +1974,7 @@
 
     add-float/2addr v0, v3
 
-    .line 671
+    .line 717
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     iget v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -1976,17 +1985,17 @@
 
     invoke-virtual {v1, v3}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 672
+    .line 718
     if-eqz v18, :cond_1d
 
-    .line 673
+    .line 719
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/16 v3, -0x2ab1
 
     invoke-virtual {v1, v3}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 674
+    .line 720
     const-string v1, "\u5df2\u9009"
 
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
@@ -1995,20 +2004,20 @@
 
     goto :goto_16
 
-    .line 675
+    .line 721
     :cond_1d
     and-int/lit8 v1, v24, 0x2
 
     if-eqz v1, :cond_1e
 
-    .line 676
+    .line 722
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/16 v3, -0x759b
 
     invoke-virtual {v1, v3}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 677
+    .line 723
     const-string v1, "\u5f3a\u538b"
 
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
@@ -2017,27 +2026,27 @@
 
     goto :goto_16
 
-    .line 678
+    .line 724
     :cond_1e
     and-int/lit8 v1, v24, 0x1
 
     if-eqz v1, :cond_1f
 
-    .line 679
+    .line 725
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/16 v3, -0xe8a
 
     invoke-virtual {v1, v3}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 680
+    .line 726
     const-string v1, "\u6253\u51fb"
 
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     invoke-virtual {v9, v1, v0, v12, v3}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 684
+    .line 730
     :cond_1f
     :goto_16
     iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
@@ -2046,7 +2055,7 @@
 
     invoke-virtual {v0, v1}, Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
 
-    .line 685
+    .line 731
     iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2055,14 +2064,14 @@
 
     invoke-virtual {v0, v1}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 686
+    .line 732
     iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/16 v1, -0x1f7e
 
     invoke-virtual {v0, v1}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 687
+    .line 733
     new-instance v0, Ljava/lang/StringBuilder;
 
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
@@ -2095,7 +2104,7 @@
 
     move-result-object v0
 
-    .line 688
+    .line 734
     move-object/from16 v1, v32
 
     iget v3, v1, Landroid/graphics/RectF;->right:F
@@ -2112,7 +2121,7 @@
 
     invoke-virtual {v9, v0, v3, v14, v5}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    .line 690
+    .line 736
     new-instance v0, Ljava/lang/StringBuilder;
 
     move/from16 v3, v34
@@ -2131,7 +2140,7 @@
     :goto_17
     invoke-direct {v0, v5}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
 
-    .line 691
+    .line 737
     cmpl-float v2, v10, v2
 
     const-string v5, "m"
@@ -2156,7 +2165,7 @@
 
     goto :goto_18
 
-    .line 692
+    .line 738
     :cond_21
     const/high16 v2, -0x3f600000    # -5.0f
 
@@ -2182,7 +2191,7 @@
 
     invoke-virtual {v2, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    .line 693
+    .line 739
     :cond_22
     :goto_18
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
@@ -2193,7 +2202,7 @@
 
     invoke-virtual {v2, v5}, Landroid/graphics/Paint;->setTextSize(F)V
 
-    .line 694
+    .line 740
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
     const/4 v4, 0x1
@@ -2210,7 +2219,7 @@
     :goto_19
     invoke-virtual {v2, v14}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 695
+    .line 741
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object v0
@@ -2231,13 +2240,13 @@
 
     goto :goto_1a
 
-    .line 605
+    .line 651
     :cond_24
     move/from16 v25, v0
 
     move/from16 v26, v13
 
-    .line 603
+    .line 649
     :goto_1a
     add-int/lit8 v7, v7, 0x1
 
@@ -2251,7 +2260,7 @@
 
     goto/16 :goto_7
 
-    .line 698
+    .line 744
     :cond_25
     move/from16 v25, v0
 
@@ -2263,7 +2272,7 @@
 
     invoke-virtual {v0, v1}, Landroid/graphics/Paint;->setTextAlign(Landroid/graphics/Paint$Align;)V
 
-    .line 699
+    .line 745
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
 
     const-string v6, "\u4e0a\u4e00\u9875"
@@ -2280,7 +2289,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 700
+    .line 746
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPageInfo:Landroid/graphics/RectF;
 
     if-eqz v26, :cond_26
@@ -2321,7 +2330,7 @@
 
     move-result-object v0
 
-    .line 701
+    .line 747
     if-eqz v26, :cond_27
 
     const-string v1, "\u9875\u00b7\u5b9a\u4f4d"
@@ -2340,7 +2349,7 @@
 
     move-result-object v6
 
-    .line 700
+    .line 746
     const v4, -0x26e1d9d0
 
     const/high16 v7, 0x41200000    # 10.0f
@@ -2351,7 +2360,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 702
+    .line 748
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rPageNext:Landroid/graphics/RectF;
 
     const-string v6, "\u4e0b\u4e00\u9875"
@@ -2362,19 +2371,19 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 703
+    .line 749
     return-void
 .end method
 
 .method private fitText(Ljava/lang/String;F)Ljava/lang/String;
     .locals 4
 
-    .line 422
+    .line 462
     if-nez p1, :cond_0
 
     const-string p1, ""
 
-    .line 423
+    .line 463
     :cond_0
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->pBtnText:Landroid/graphics/Paint;
 
@@ -2388,7 +2397,7 @@
 
     return-object p1
 
-    .line 424
+    .line 464
     :cond_1
     :goto_0
     invoke-virtual {p1}, Ljava/lang/String;->length()I
@@ -2427,7 +2436,7 @@
 
     if-lez v0, :cond_2
 
-    .line 425
+    .line 465
     invoke-virtual {p1}, Ljava/lang/String;->length()I
 
     move-result v0
@@ -2442,7 +2451,7 @@
 
     goto :goto_0
 
-    .line 427
+    .line 467
     :cond_2
     new-instance p2, Ljava/lang/StringBuilder;
 
@@ -2466,7 +2475,7 @@
 .method private jumpToSelectedPage()V
     .locals 4
 
-    .line 367
+    .line 407
     const/4 v0, 0x0
 
     move v1, v0
@@ -2480,7 +2489,7 @@
 
     if-ge v1, v2, :cond_1
 
-    .line 368
+    .line 408
     iget-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     mul-int/lit8 v3, v1, 0xa
@@ -2493,7 +2502,7 @@
 
     if-eqz v2, :cond_0
 
-    .line 369
+    .line 409
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
     const/4 v2, 0x1
@@ -2506,16 +2515,16 @@
 
     iput v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    .line 370
+    .line 410
     return-void
 
-    .line 367
+    .line 407
     :cond_0
     add-int/lit8 v1, v1, 0x1
 
     goto :goto_0
 
-    .line 374
+    .line 414
     :cond_1
     :try_start_0
     invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
@@ -2534,21 +2543,21 @@
 
     goto :goto_1
 
-    .line 375
+    .line 415
     :catchall_0
     move-exception v0
 
     :goto_1
     nop
 
-    .line 376
+    .line 416
     return-void
 .end method
 
 .method private layoutRoster()V
     .locals 17
 
-    .line 210
+    .line 234
     move-object/from16 v0, p0
 
     invoke-virtual/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getWidth()I
@@ -2557,14 +2566,14 @@
 
     int-to-float v1, v1
 
-    .line 211
+    .line 235
     invoke-virtual/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getHeight()I
 
     move-result v2
 
     int-to-float v2, v2
 
-    .line 212
+    .line 236
     const/4 v3, 0x0
 
     cmpg-float v4, v1, v3
@@ -2577,7 +2586,7 @@
 
     mul-float/2addr v1, v4
 
-    .line 213
+    .line 237
     :cond_0
     cmpg-float v4, v2, v3
 
@@ -2589,7 +2598,7 @@
 
     mul-float/2addr v2, v4
 
-    .line 214
+    .line 238
     :cond_1
     const/high16 v4, 0x439f0000    # 318.0f
 
@@ -2597,7 +2606,7 @@
 
     mul-float/2addr v5, v4
 
-    .line 215
+    .line 239
     const/high16 v4, 0x41200000    # 10.0f
 
     iget v6, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2606,17 +2615,17 @@
 
     sub-float/2addr v1, v6
 
-    .line 216
+    .line 240
     sub-float v4, v1, v5
 
-    .line 217
+    .line 241
     const/high16 v5, 0x41400000    # 12.0f
 
     iget v6, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v6, v5
 
-    .line 218
+    .line 242
     iget-object v5, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterHdr:Landroid/graphics/RectF;
 
     const/high16 v7, 0x41e80000    # 29.0f
@@ -2629,7 +2638,7 @@
 
     invoke-virtual {v5, v4, v6, v1, v8}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 220
+    .line 244
     iget-boolean v5, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
     const/4 v7, 0x0
@@ -2638,7 +2647,7 @@
 
     if-nez v5, :cond_3
 
-    .line 221
+    .line 245
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rSelfBox:Landroid/graphics/RectF;
 
     invoke-virtual {v2, v3, v3, v3, v3}, Landroid/graphics/RectF;->set(FFFF)V
@@ -2647,7 +2656,7 @@
 
     invoke-virtual {v2, v3, v3, v3, v3}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 222
+    .line 246
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
 
     invoke-virtual {v2, v3, v3, v3, v3}, Landroid/graphics/RectF;->set(FFFF)V
@@ -2660,7 +2669,7 @@
 
     invoke-virtual {v2, v3, v3, v3, v3}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 223
+    .line 247
     nop
 
     :goto_0
@@ -2680,7 +2689,7 @@
 
     goto :goto_0
 
-    .line 224
+    .line 248
     :cond_2
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
@@ -2714,15 +2723,15 @@
 
     invoke-virtual {v2, v4, v6, v1, v5}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 225
+    .line 249
     iput v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsTop:F
 
     iput v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsBottom:F
 
-    .line 226
+    .line 250
     return-void
 
-    .line 229
+    .line 253
     :cond_3
     iget-object v5, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterHdr:Landroid/graphics/RectF;
 
@@ -2736,14 +2745,14 @@
 
     add-float/2addr v5, v9
 
-    .line 230
+    .line 254
     const/high16 v9, 0x41c00000    # 24.0f
 
     iget v11, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v11, v9
 
-    .line 231
+    .line 255
     iget-object v9, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rSelfBox:Landroid/graphics/RectF;
 
     iget v12, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2764,7 +2773,7 @@
 
     invoke-virtual {v9, v12, v5, v14, v13}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 232
+    .line 256
     iget-object v9, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rClearSel:Landroid/graphics/RectF;
 
     const/high16 v12, 0x42d80000    # 108.0f
@@ -2783,7 +2792,7 @@
 
     invoke-virtual {v9, v12, v5, v14, v13}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 233
+    .line 257
     iget v9, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v9, v10
@@ -2792,10 +2801,10 @@
 
     add-float/2addr v5, v11
 
-    .line 234
+    .line 258
     iput v5, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsTop:F
 
-    .line 236
+    .line 260
     const/high16 v9, 0x42080000    # 34.0f
 
     iget v10, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2808,14 +2817,14 @@
 
     mul-float/2addr v11, v9
 
-    .line 237
+    .line 261
     const/high16 v9, 0x41e00000    # 28.0f
 
     iget v12, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v12, v9
 
-    .line 238
+    .line 262
     const/high16 v9, 0x41000000    # 8.0f
 
     iget v13, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2824,7 +2833,7 @@
 
     sub-float/2addr v2, v13
 
-    .line 239
+    .line 263
     sub-float v9, v2, v12
 
     iget v13, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -2839,7 +2848,7 @@
 
     sub-float/2addr v13, v15
 
-    .line 240
+    .line 264
     div-float/2addr v13, v11
 
     float-to-double v14, v13
@@ -2850,14 +2859,14 @@
 
     double-to-int v13, v13
 
-    .line 241
+    .line 265
     const/4 v14, 0x2
 
     if-ge v13, v14, :cond_4
 
     move v13, v14
 
-    .line 242
+    .line 266
     :cond_4
     const/4 v14, 0x6
 
@@ -2865,11 +2874,11 @@
 
     move v13, v14
 
-    .line 243
+    .line 267
     :cond_5
     iput v13, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
-    .line 244
+    .line 268
     nop
 
     :goto_1
@@ -2879,7 +2888,7 @@
 
     if-ge v7, v14, :cond_7
 
-    .line 245
+    .line 269
     if-ge v7, v13, :cond_6
 
     iget-object v14, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowRects:[Landroid/graphics/RectF;
@@ -2914,7 +2923,7 @@
 
     goto :goto_2
 
-    .line 246
+    .line 270
     :cond_6
     move/from16 v16, v9
 
@@ -2926,7 +2935,7 @@
 
     invoke-virtual {v3, v8, v8, v8, v8}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 244
+    .line 268
     :goto_2
     add-int/lit8 v7, v7, 0x1
 
@@ -2938,7 +2947,7 @@
 
     goto :goto_1
 
-    .line 248
+    .line 272
     :cond_7
     move/from16 v16, v9
 
@@ -2952,10 +2961,10 @@
 
     add-float/2addr v5, v10
 
-    .line 249
+    .line 273
     iput v5, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsBottom:F
 
-    .line 250
+    .line 274
     iget v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v7, 0x40a00000    # 5.0f
@@ -2964,7 +2973,7 @@
 
     add-float/2addr v5, v3
 
-    .line 251
+    .line 275
     add-float v3, v5, v12
 
     cmpl-float v2, v3, v2
@@ -2978,7 +2987,7 @@
     :cond_8
     move v9, v5
 
-    .line 252
+    .line 276
     :goto_3
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
 
@@ -3008,7 +3017,7 @@
 
     invoke-virtual {v2, v3, v9, v7, v5}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 253
+    .line 277
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageInfo:Landroid/graphics/RectF;
 
     iget v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3035,7 +3044,7 @@
 
     invoke-virtual {v2, v3, v9, v5, v7}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 254
+    .line 278
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageNext:Landroid/graphics/RectF;
 
     iget v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3058,7 +3067,7 @@
 
     invoke-virtual {v2, v3, v9, v5, v7}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 255
+    .line 279
     iget-object v2, v0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
     iget v3, v0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3081,22 +3090,22 @@
 
     invoke-virtual {v2, v4, v6, v1, v12}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 256
+    .line 280
     return-void
 .end method
 
 .method private showCustomDevDialog()V
     .locals 2
 
-    .line 380
+    .line 420
     :try_start_0
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$800()Landroid/app/Activity;
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1100()Landroid/app/Activity;
 
     move-result-object v0
 
     if-eqz v0, :cond_0
 
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$800()Landroid/app/Activity;
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1100()Landroid/app/Activity;
 
     move-result-object v0
 
@@ -3122,13 +3131,13 @@
     :cond_1
     const/4 v0, 0x0
 
-    .line 381
+    .line 421
     :goto_0
     if-nez v0, :cond_2
 
     return-void
 
-    .line 382
+    .line 422
     :cond_2
     new-instance v1, Lcom/gnsj/GnsjBridge$OverlayView$1;
 
@@ -3140,21 +3149,21 @@
 
     goto :goto_1
 
-    .line 418
+    .line 458
     :catchall_0
     move-exception v0
 
     :goto_1
     nop
 
-    .line 419
+    .line 459
     return-void
 .end method
 
 .method private totalPages()I
     .locals 3
 
-    .line 362
+    .line 402
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
     const/4 v1, 0x1
@@ -3163,7 +3172,7 @@
 
     move-result v0
 
-    .line 363
+    .line 403
     iget v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rCount:I
 
     add-int/2addr v2, v0
@@ -3182,7 +3191,7 @@
 .method private updateRects()V
     .locals 10
 
-    .line 193
+    .line 215
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3211,7 +3220,7 @@
 
     invoke-virtual {v0, v1, v4, v5, v6}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 194
+    .line 216
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3238,7 +3247,7 @@
 
     invoke-virtual {v0, v1, v4, v3, v7}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 195
+    .line 217
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3265,7 +3274,7 @@
 
     invoke-virtual {v0, v1, v3, v6, v8}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 196
+    .line 218
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3288,7 +3297,7 @@
 
     invoke-virtual {v0, v1, v6, v4, v8}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 197
+    .line 219
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3313,7 +3322,7 @@
 
     invoke-virtual {v0, v1, v4, v8, v7}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 198
+    .line 220
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -3334,21 +3343,54 @@
 
     invoke-virtual {v0, v1, v3, v4, v6}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 199
+    .line 221
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
 
     const/4 v1, 0x2
 
-    if-ne v0, v1, :cond_0
+    const/4 v3, 0x0
 
-    .line 200
+    if-ne v0, v1, :cond_1
+
+    .line 222
     iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v1, v2
 
-    const/high16 v2, 0x434f0000    # 207.0f
+    const/high16 v4, 0x434f0000    # 207.0f
+
+    iget v6, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+
+    mul-float/2addr v6, v4
+
+    iget v4, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+
+    mul-float/2addr v4, v5
+
+    const/high16 v7, 0x436b0000    # 235.0f
+
+    iget v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+
+    mul-float/2addr v8, v7
+
+    invoke-virtual {v0, v1, v6, v4, v8}, Landroid/graphics/RectF;->set(FFFF)V
+
+    .line 223
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$200()Z
+
+    move-result v0
+
+    if-eqz v0, :cond_0
+
+    iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+
+    mul-float/2addr v1, v2
+
+    const/high16 v2, 0x43710000    # 241.0f
 
     iget v3, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
@@ -3358,7 +3400,7 @@
 
     mul-float/2addr v2, v5
 
-    const/high16 v4, 0x436b0000    # 235.0f
+    const v4, 0x43868000    # 269.0f
 
     iget v5, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
@@ -3366,43 +3408,50 @@
 
     invoke-virtual {v0, v1, v3, v2, v5}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 201
+    goto :goto_0
+
+    .line 224
+    :cond_0
+    iget-object v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    invoke-virtual {v0, v3, v3, v3, v3}, Landroid/graphics/RectF;->set(FFFF)V
+
+    .line 225
+    :goto_0
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->layoutRoster()V
 
-    goto :goto_1
+    goto :goto_2
 
-    .line 203
-    :cond_0
+    .line 227
+    :cond_1
     invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getWidth()I
 
     move-result v0
 
     int-to-float v0, v0
 
-    .line 204
-    const/4 v1, 0x0
+    .line 228
+    cmpl-float v1, v0, v3
 
-    cmpl-float v1, v0, v1
+    if-lez v1, :cond_2
 
-    if-lez v1, :cond_1
+    goto :goto_1
 
-    goto :goto_0
-
-    :cond_1
+    :cond_2
     const/high16 v0, 0x44870000    # 1080.0f
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v0, v1
 
-    :goto_0
+    :goto_1
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     mul-float/2addr v1, v2
 
     sub-float/2addr v0, v1
 
-    .line 205
+    .line 229
     iget-object v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
     const/high16 v2, 0x42f00000    # 120.0f
@@ -3427,8 +3476,8 @@
 
     invoke-virtual {v1, v2, v4, v0, v5}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 207
-    :goto_1
+    .line 231
+    :goto_2
     return-void
 .end method
 
@@ -3437,230 +3486,228 @@
 .method protected onDraw(Landroid/graphics/Canvas;)V
     .locals 26
 
-    .line 448
+    .line 488
     move-object/from16 v8, p0
 
-    move-object/from16 v0, p1
+    move-object/from16 v9, p1
 
     invoke-super/range {p0 .. p1}, Landroid/view/View;->onDraw(Landroid/graphics/Canvas;)V
 
-    .line 450
+    .line 490
     :try_start_0
     invoke-virtual/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getWidth()I
 
-    move-result v1
+    move-result v0
 
     invoke-virtual/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getHeight()I
 
     move-result v7
 
-    .line 451
-    if-lez v1, :cond_1b
+    .line 491
+    if-lez v0, :cond_1f
 
     if-gtz v7, :cond_0
 
-    goto/16 :goto_e
+    goto/16 :goto_11
 
-    .line 452
+    .line 492
     :cond_0
-    invoke-static {v1, v7}, Lcom/gnsj/GnsjBridge;->access$200(II)V
+    invoke-static {v0, v7}, Lcom/gnsj/GnsjBridge;->access$300(II)V
 
-    .line 454
-    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
+    .line 494
+    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->labels:[Ljava/lang/String;
+    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->labels:[Ljava/lang/String;
 
-    invoke-static {v2, v3}, Lcom/gnsj/GnsjBridge;->access$1100([F[Ljava/lang/String;)I
+    invoke-static {v1, v2}, Lcom/gnsj/GnsjBridge;->access$1400([F[Ljava/lang/String;)I
 
-    move-result v9
+    move-result v10
 
-    .line 455
-    iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
+    .line 495
+    iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
 
-    const/4 v10, 0x2
+    const/4 v12, 0x2
 
-    if-eq v2, v10, :cond_13
+    const/4 v13, 0x1
 
-    if-lez v9, :cond_13
+    if-eq v1, v12, :cond_13
 
-    .line 456
-    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
+    if-lez v10, :cond_13
 
-    const/4 v11, 0x1
+    .line 496
+    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    aget v2, v2, v11
+    aget v1, v1, v13
 
-    float-to-int v12, v2
+    float-to-int v14, v1
 
-    .line 457
-    int-to-float v2, v1
+    .line 497
+    int-to-float v1, v0
 
-    const/high16 v13, 0x3f000000    # 0.5f
+    const/high16 v15, 0x3f000000    # 0.5f
 
-    mul-float v14, v2, v13
+    mul-float v16, v1, v15
 
-    .line 458
-    rem-int/lit8 v2, v1, 0x2
+    .line 498
+    rem-int/lit8 v1, v0, 0x2
 
-    if-nez v2, :cond_1
+    if-nez v1, :cond_1
 
-    move v1, v14
+    move/from16 v0, v16
 
     goto :goto_0
 
     :cond_1
-    sub-int/2addr v1, v11
+    sub-int/2addr v0, v13
 
-    int-to-float v1, v1
+    int-to-float v0, v0
 
-    mul-float/2addr v1, v13
+    mul-float/2addr v0, v15
 
-    .line 460
+    .line 500
     :goto_0
-    and-int/lit8 v2, v12, 0x10
+    and-int/lit8 v1, v14, 0x10
 
-    const/high16 v15, 0x3f800000    # 1.0f
+    const/high16 v17, 0x3f800000    # 1.0f
 
-    if-eqz v2, :cond_2
+    if-eqz v1, :cond_2
 
-    .line 461
-    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
+    .line 501
+    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    const v3, 0x66ffffff
+    const v2, 0x66ffffff
 
-    invoke-virtual {v2, v3}, Landroid/graphics/Paint;->setColor(I)V
+    invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 462
-    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
+    .line 502
+    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    iget v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    mul-float/2addr v3, v15
+    mul-float v2, v2, v17
 
-    invoke-virtual {v2, v3}, Landroid/graphics/Paint;->setStrokeWidth(F)V
+    invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 463
-    int-to-float v2, v7
+    .line 503
+    int-to-float v1, v7
 
-    mul-float/2addr v2, v13
+    mul-float/2addr v1, v15
 
-    iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
+    iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    aget v3, v3, v10
+    aget v2, v2, v12
 
-    iget-object v4, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
+    iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    invoke-virtual {v0, v1, v2, v3, v4}, Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
+    invoke-virtual {v9, v0, v1, v2, v3}, Landroid/graphics/Canvas;->drawCircle(FFFLandroid/graphics/Paint;)V
 
-    .line 466
+    .line 506
     :cond_2
-    const/16 v16, 0x0
-
-    move/from16 v6, v16
+    const/4 v6, 0x0
 
     :goto_1
-    if-ge v6, v9, :cond_13
+    if-ge v6, v10, :cond_13
 
     const/16 v1, 0x50
 
     if-ge v6, v1, :cond_13
 
-    .line 467
+    .line 507
     mul-int/lit8 v1, v6, 0x54
 
-    add-int/lit8 v17, v1, 0x8
+    add-int/lit8 v18, v1, 0x8
 
-    .line 468
+    .line 508
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    aget v1, v1, v17
+    aget v1, v1, v18
 
     float-to-int v5, v1
 
-    .line 469
+    .line 509
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0x1
+    add-int/lit8 v2, v18, 0x1
 
     aget v4, v1, v2
 
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0x2
+    add-int/lit8 v2, v18, 0x2
 
     aget v1, v1, v2
 
-    .line 470
+    .line 510
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v3, v17, 0x3
+    add-int/lit8 v3, v18, 0x3
 
     aget v2, v2, v3
 
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v3, v17, 0x4
+    add-int/lit8 v3, v18, 0x4
 
     aget v3, v2, v3
 
-    .line 471
+    .line 511
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v18, v17, 0x5
+    add-int/lit8 v19, v18, 0x5
 
-    aget v18, v2, v18
+    aget v19, v2, v19
 
-    .line 474
+    .line 514
     const/4 v2, 0x3
 
-    if-ne v5, v11, :cond_3
+    if-ne v5, v13, :cond_3
 
-    const v19, -0xc4d0
+    const v20, -0xc4d0
 
-    move/from16 v11, v19
+    move/from16 v0, v20
 
     goto :goto_2
 
-    .line 475
+    .line 515
     :cond_3
-    if-ne v5, v10, :cond_4
+    if-ne v5, v12, :cond_4
 
-    const v19, -0xcb38a7
+    const v20, -0xcb38a7
 
-    move/from16 v11, v19
+    move/from16 v0, v20
 
     goto :goto_2
 
-    .line 476
+    .line 516
     :cond_4
     if-ne v5, v2, :cond_5
 
-    const/16 v19, -0x6b00
+    const/16 v20, -0x6b00
 
-    move/from16 v11, v19
+    move/from16 v0, v20
 
     goto :goto_2
 
-    .line 477
+    .line 517
     :cond_5
-    const v19, -0xcd521a
+    const v20, -0xcd521a
 
-    move/from16 v11, v19
+    move/from16 v0, v20
 
-    .line 479
+    .line 519
     :goto_2
-    sub-float v19, v3, v1
+    sub-float v20, v3, v1
 
-    .line 480
-    const/high16 v20, 0x41000000    # 8.0f
+    .line 520
+    const/high16 v21, 0x41000000    # 8.0f
 
-    cmpg-float v20, v19, v20
+    cmpg-float v21, v20, v21
 
-    if-gez v20, :cond_6
+    if-gez v21, :cond_6
 
-    const/high16 v19, 0x41600000    # 14.0f
+    const/high16 v20, 0x41600000    # 14.0f
 
-    .line 481
+    .line 521
     :cond_6
     const/4 v2, 0x4
 
@@ -3674,70 +3721,70 @@
     const v2, 0x3f0ccccd    # 0.55f
 
     :goto_3
-    mul-float v19, v19, v2
+    mul-float v20, v20, v2
 
-    .line 482
-    mul-float v19, v19, v13
+    .line 522
+    mul-float v20, v20, v15
 
-    sub-float v2, v4, v19
+    sub-float v2, v4, v20
 
     iget v13, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    const/high16 v21, 0x40400000    # 3.0f
+    const/high16 v22, 0x40400000    # 3.0f
 
-    mul-float v13, v13, v21
+    mul-float v13, v13, v22
 
     sub-float v13, v1, v13
 
-    add-float v1, v4, v19
+    add-float v1, v4, v20
 
-    .line 485
-    and-int/lit8 v19, v12, 0x1
+    .line 525
+    and-int/lit8 v20, v14, 0x1
 
-    if-eqz v19, :cond_8
+    if-eqz v20, :cond_8
 
-    .line 486
-    iget-object v10, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
+    .line 526
+    iget-object v15, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    invoke-virtual {v10, v11}, Landroid/graphics/Paint;->setColor(I)V
+    invoke-virtual {v15, v0}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 487
-    iget-object v10, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
+    .line 527
+    iget-object v15, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    iget v15, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    iget v12, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    const/high16 v21, 0x3f800000    # 1.0f
+    mul-float v12, v12, v17
 
-    mul-float v15, v15, v21
+    invoke-virtual {v15, v12}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    invoke-virtual {v10, v15}, Landroid/graphics/Paint;->setStrokeWidth(F)V
-
-    .line 488
-    int-to-float v10, v7
+    .line 528
+    int-to-float v12, v7
 
     iget-object v15, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
-    move/from16 v22, v7
-
-    move v7, v1
+    move v11, v1
 
     move-object/from16 v1, p1
 
-    move/from16 v23, v9
+    move/from16 v23, v7
 
-    move v9, v2
+    move/from16 v21, v10
 
-    move v2, v14
+    const/4 v10, 0x3
 
-    move/from16 v20, v3
+    move v7, v2
 
-    move v3, v10
+    move/from16 v2, v16
 
-    move v10, v5
+    move/from16 v24, v3
 
-    move/from16 v5, v20
+    move v3, v12
 
-    move/from16 v24, v6
+    move v12, v5
+
+    move/from16 v5, v24
+
+    move/from16 v25, v6
 
     move-object v6, v15
 
@@ -3745,86 +3792,86 @@
 
     goto :goto_4
 
-    .line 485
+    .line 525
     :cond_8
-    move/from16 v20, v3
+    move v11, v1
 
-    move v10, v5
+    move/from16 v24, v3
 
-    move/from16 v24, v6
+    move v12, v5
 
-    move/from16 v22, v7
+    move/from16 v25, v6
 
-    move/from16 v23, v9
+    move/from16 v23, v7
 
-    move v7, v1
+    move/from16 v21, v10
 
-    move v9, v2
+    const/4 v10, 0x3
 
-    .line 492
+    move v7, v2
+
+    .line 532
     :goto_4
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBox:Landroid/graphics/Paint;
 
-    invoke-virtual {v1, v11}, Landroid/graphics/Paint;->setColor(I)V
+    invoke-virtual {v1, v0}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 493
+    .line 533
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rTmp:Landroid/graphics/RectF;
 
-    move/from16 v15, v20
+    move/from16 v15, v24
 
-    invoke-virtual {v1, v9, v13, v7, v15}, Landroid/graphics/RectF;->set(FFFF)V
+    invoke-virtual {v1, v7, v13, v11, v15}, Landroid/graphics/RectF;->set(FFFF)V
 
-    .line 494
+    .line 534
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rTmp:Landroid/graphics/RectF;
 
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBox:Landroid/graphics/Paint;
 
-    invoke-virtual {v0, v1, v2}, Landroid/graphics/Canvas;->drawRect(Landroid/graphics/RectF;Landroid/graphics/Paint;)V
+    invoke-virtual {v9, v1, v2}, Landroid/graphics/Canvas;->drawRect(Landroid/graphics/RectF;Landroid/graphics/Paint;)V
 
-    .line 497
-    and-int/lit8 v1, v12, 0x4
-
-    const/4 v7, 0x0
+    .line 537
+    and-int/lit8 v1, v14, 0x4
 
     if-eqz v1, :cond_b
 
-    .line 498
+    .line 538
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
     const/high16 v2, 0x40900000    # 4.5f
 
     mul-float/2addr v1, v2
 
-    sub-float v20, v9, v1
+    sub-float v11, v7, v1
 
-    .line 499
+    .line 539
     nop
 
-    .line 500
-    cmpg-float v1, v18, v7
+    .line 540
+    const/4 v1, 0x0
 
-    if-gez v1, :cond_9
+    cmpg-float v2, v19, v1
 
-    move/from16 v18, v7
+    if-gez v2, :cond_9
+
+    const/16 v19, 0x0
 
     :cond_9
-    const/high16 v1, 0x3f800000    # 1.0f
+    cmpl-float v1, v19, v17
 
-    cmpl-float v2, v18, v1
+    if-lez v1, :cond_a
 
-    if-lez v2, :cond_a
+    move/from16 v19, v17
 
-    const/high16 v18, 0x3f800000    # 1.0f
-
-    .line 501
+    .line 541
     :cond_a
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    const/high16 v25, 0x3fc00000    # 1.5f
+    const/high16 v24, 0x3fc00000    # 1.5f
 
-    mul-float v1, v1, v25
+    mul-float v1, v1, v24
 
-    sub-float v2, v20, v1
+    sub-float v2, v11, v1
 
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pHpBg:Landroid/graphics/Paint;
 
@@ -3832,26 +3879,24 @@
 
     move v3, v13
 
-    move/from16 v4, v20
+    move v4, v11
 
     move v5, v15
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawRect(FFFFLandroid/graphics/Paint;)V
 
-    .line 502
+    .line 542
     const/high16 v1, 0x437f0000    # 255.0f
 
-    const/high16 v2, 0x3f800000    # 1.0f
+    sub-float v2, v17, v19
 
-    sub-float v3, v2, v18
+    mul-float/2addr v2, v1
 
-    mul-float/2addr v3, v1
-
-    float-to-int v1, v3
+    float-to-int v1, v2
 
     const/high16 v2, 0x435c0000    # 220.0f
 
-    mul-float v2, v2, v18
+    mul-float v2, v2, v19
 
     float-to-int v2, v2
 
@@ -3861,21 +3906,21 @@
 
     move-result v1
 
-    .line 503
+    .line 543
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pHp:Landroid/graphics/Paint;
 
     invoke-virtual {v2, v1}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 504
+    .line 544
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    mul-float v1, v1, v25
+    mul-float v1, v1, v24
 
-    sub-float v2, v20, v1
+    sub-float v2, v11, v1
 
     sub-float v3, v15, v13
 
-    mul-float v3, v3, v18
+    mul-float v3, v3, v19
 
     sub-float v3, v15, v3
 
@@ -3883,46 +3928,44 @@
 
     move-object/from16 v1, p1
 
-    move/from16 v4, v20
+    move v4, v11
 
     move v5, v15
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawRect(FFFFLandroid/graphics/Paint;)V
 
-    .line 508
+    .line 548
     :cond_b
-    and-int/lit8 v1, v12, 0x2
+    and-int/lit8 v1, v14, 0x2
 
     if-eqz v1, :cond_10
 
-    .line 509
+    .line 549
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0xb
+    add-int/lit8 v2, v18, 0xb
 
     aget v1, v1, v2
 
     float-to-int v1, v1
 
-    .line 510
+    .line 550
     const/16 v2, 0x10
 
     if-le v1, v2, :cond_c
 
-    move v15, v2
+    move v11, v2
 
     goto :goto_5
 
     :cond_c
-    move v15, v1
+    move v11, v1
 
-    .line 511
+    .line 551
     :goto_5
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
 
-    const/4 v2, 0x3
-
-    if-ne v10, v2, :cond_d
+    if-ne v12, v10, :cond_d
 
     const v2, -0x33001f4e
 
@@ -3934,20 +3977,20 @@
     :goto_6
     invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 512
-    move/from16 v10, v16
+    .line 552
+    const/4 v10, 0x0
 
     :goto_7
-    if-ge v10, v15, :cond_10
+    if-ge v10, v11, :cond_10
 
-    .line 513
-    add-int/lit8 v1, v17, 0xc
+    .line 553
+    add-int/lit8 v1, v18, 0xc
 
     mul-int/lit8 v2, v10, 0x4
 
     add-int/2addr v1, v2
 
-    .line 514
+    .line 554
     iget-object v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
     aget v2, v2, v1
@@ -3970,14 +4013,16 @@
 
     aget v5, v5, v1
 
-    .line 515
-    cmpl-float v1, v2, v7
+    .line 555
+    const/4 v1, 0x0
 
-    if-nez v1, :cond_e
+    cmpl-float v6, v2, v1
 
-    cmpl-float v1, v3, v7
+    if-nez v6, :cond_e
 
-    if-eqz v1, :cond_f
+    cmpl-float v6, v3, v1
+
+    if-eqz v6, :cond_f
 
     :cond_e
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pBone:Landroid/graphics/Paint;
@@ -3986,39 +4031,39 @@
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawLine(FFFFLandroid/graphics/Paint;)V
 
-    .line 512
+    .line 552
     :cond_f
     add-int/lit8 v10, v10, 0x1
 
     goto :goto_7
 
-    .line 520
+    .line 560
     :cond_10
-    and-int/lit8 v1, v12, 0x8
+    and-int/lit8 v1, v14, 0x8
 
     if-eqz v1, :cond_11
 
-    .line 521
+    .line 561
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0x7
+    add-int/lit8 v2, v18, 0x7
 
     aget v4, v1, v2
 
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0x8
+    add-int/lit8 v2, v18, 0x8
 
     aget v5, v1, v2
 
-    .line 522
+    .line 562
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
     const/16 v2, -0x14c5
 
     invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 523
+    .line 563
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
     iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
@@ -4029,18 +4074,18 @@
 
     invoke-virtual {v1, v2}, Landroid/graphics/Paint;->setStrokeWidth(F)V
 
-    .line 524
+    .line 564
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v2, v17, 0x9
+    add-int/lit8 v2, v18, 0x9
 
     aget v2, v1, v2
 
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->buf:[F
 
-    add-int/lit8 v17, v17, 0xa
+    add-int/lit8 v18, v18, 0xa
 
-    aget v3, v1, v17
+    aget v3, v1, v18
 
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pLine:Landroid/graphics/Paint;
 
@@ -4048,136 +4093,126 @@
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawLine(FFFFLandroid/graphics/Paint;)V
 
-    .line 528
+    .line 568
     :cond_11
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->labels:[Ljava/lang/String;
 
-    aget-object v7, v1, v24
+    aget-object v10, v1, v25
 
-    .line 529
-    if-eqz v7, :cond_12
+    .line 569
+    if-eqz v10, :cond_12
 
-    invoke-virtual {v7}, Ljava/lang/String;->length()I
+    invoke-virtual {v10}, Ljava/lang/String;->length()I
 
     move-result v1
 
     if-lez v1, :cond_12
 
-    .line 530
+    .line 570
     iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
-    invoke-virtual {v1, v11}, Landroid/graphics/Paint;->setColor(I)V
+    invoke-virtual {v1, v0}, Landroid/graphics/Paint;->setColor(I)V
 
-    .line 531
-    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
+    .line 571
+    iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
-    invoke-virtual {v1, v7}, Landroid/graphics/Paint;->measureText(Ljava/lang/String;)F
+    invoke-virtual {v0, v10}, Landroid/graphics/Paint;->measureText(Ljava/lang/String;)F
 
-    move-result v1
+    move-result v0
 
-    .line 532
-    iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
-
-    const/high16 v3, 0x41700000    # 15.0f
-
-    mul-float/2addr v2, v3
-
-    sub-float v3, v13, v2
-
-    add-float v2, v9, v1
-
+    .line 572
     iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    const/high16 v10, 0x40800000    # 4.0f
+    const/high16 v2, 0x41700000    # 15.0f
 
-    mul-float/2addr v1, v10
+    mul-float/2addr v1, v2
 
-    add-float v4, v2, v1
+    sub-float v3, v13, v1
 
-    iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    add-float v2, v7, v0
 
-    const/high16 v11, 0x3f800000    # 1.0f
+    iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    mul-float/2addr v1, v11
+    const/high16 v11, 0x40800000    # 4.0f
 
-    sub-float v5, v13, v1
+    mul-float/2addr v0, v11
+
+    add-float v4, v2, v0
+
+    iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+
+    mul-float v0, v0, v17
+
+    sub-float v5, v13, v0
 
     iget-object v6, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pTextBg:Landroid/graphics/Paint;
 
     move-object/from16 v1, p1
 
-    move v2, v9
+    move v2, v7
 
     invoke-virtual/range {v1 .. v6}, Landroid/graphics/Canvas;->drawRect(FFFFLandroid/graphics/Paint;)V
 
-    .line 533
-    iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    .line 573
+    iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    const/high16 v2, 0x40000000    # 2.0f
+    const/high16 v1, 0x40000000    # 2.0f
 
-    mul-float/2addr v1, v2
+    mul-float/2addr v0, v1
 
-    add-float v2, v9, v1
+    add-float v2, v7, v0
 
-    iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    mul-float/2addr v1, v10
+    mul-float/2addr v0, v11
 
-    sub-float/2addr v13, v1
+    sub-float/2addr v13, v0
 
-    iget-object v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
+    iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->pText:Landroid/graphics/Paint;
 
-    invoke-virtual {v0, v7, v2, v13, v1}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
+    invoke-virtual {v9, v10, v2, v13, v0}, Landroid/graphics/Canvas;->drawText(Ljava/lang/String;FFLandroid/graphics/Paint;)V
 
-    goto :goto_8
-
-    .line 529
+    .line 506
     :cond_12
-    const/high16 v11, 0x3f800000    # 1.0f
+    add-int/lit8 v6, v25, 0x1
 
-    .line 466
-    :goto_8
-    add-int/lit8 v6, v24, 0x1
+    move/from16 v10, v21
 
-    move v15, v11
+    move/from16 v7, v23
 
-    move/from16 v7, v22
+    const/4 v12, 0x2
 
-    move/from16 v9, v23
+    const/4 v13, 0x1
 
-    const/4 v10, 0x2
-
-    const/4 v11, 0x1
-
-    const/high16 v13, 0x3f000000    # 0.5f
+    const/high16 v15, 0x3f000000    # 0.5f
 
     goto/16 :goto_1
 
-    .line 538
+    .line 578
     :cond_13
-    iget v1, v8, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
+    iget v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
 
-    const/4 v2, 0x2
+    const/4 v1, 0x2
 
-    if-ne v1, v2, :cond_1a
+    if-ne v0, v1, :cond_1e
 
-    .line 539
+    .line 579
     invoke-direct/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->updateRects()V
 
-    .line 541
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1200()Ljava/lang/String;
+    .line 581
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1500()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 542
+    .line 582
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
 
-    if-nez v1, :cond_14
+    if-nez v0, :cond_14
 
-    const-string v1, "KILL"
+    const-string v0, "KILL"
 
     :cond_14
-    move-object v6, v1
+    move-object v6, v0
 
     const/high16 v7, 0x41a00000    # 20.0f
 
@@ -4191,28 +4226,28 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 543
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1300()Ljava/lang/String;
+    .line 583
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1600()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 544
+    .line 584
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
     :try_end_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_1
 
-    const-string v9, ""
+    const-string v10, ""
 
-    if-nez v1, :cond_15
+    if-nez v0, :cond_15
 
-    move-object v6, v9
+    move-object v6, v10
 
-    goto :goto_9
+    goto :goto_8
 
     :cond_15
-    move-object v6, v1
+    move-object v6, v0
 
-    :goto_9
+    :goto_8
     const/high16 v7, 0x41300000    # 11.0f
 
     const v4, -0x26e1d9d0
@@ -4226,24 +4261,24 @@
     :try_start_1
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 545
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1400()Ljava/lang/String;
+    .line 585
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1700()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 546
+    .line 586
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
 
-    if-nez v1, :cond_16
+    if-nez v0, :cond_16
 
-    move-object v6, v9
+    move-object v6, v10
 
-    goto :goto_a
+    goto :goto_9
 
     :cond_16
-    move-object v6, v1
+    move-object v6, v0
 
-    :goto_a
+    :goto_9
     const/high16 v7, 0x41280000    # 10.5f
 
     const v4, -0x26e1d9d0
@@ -4256,24 +4291,24 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 547
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1500()Ljava/lang/String;
+    .line 587
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1800()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 548
+    .line 588
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
 
-    if-nez v1, :cond_17
+    if-nez v0, :cond_17
 
-    move-object v6, v9
+    move-object v6, v10
 
-    goto :goto_b
+    goto :goto_a
 
     :cond_17
-    move-object v6, v1
+    move-object v6, v0
 
-    :goto_b
+    :goto_a
     const/high16 v7, 0x41280000    # 10.5f
 
     const v4, -0x26e1d9d0
@@ -4286,24 +4321,24 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 549
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1600()Ljava/lang/String;
+    .line 589
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1900()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 550
+    .line 590
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
 
-    if-nez v1, :cond_18
+    if-nez v0, :cond_18
 
-    move-object v6, v9
+    move-object v6, v10
 
-    goto :goto_c
+    goto :goto_b
 
     :cond_18
-    move-object v6, v1
+    move-object v6, v0
 
-    :goto_c
+    :goto_b
     const/high16 v7, 0x41200000    # 10.0f
 
     const v4, -0x26e1d9d0
@@ -4316,24 +4351,24 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 551
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$1700()Ljava/lang/String;
+    .line 591
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$2000()Ljava/lang/String;
 
-    move-result-object v1
+    move-result-object v0
 
-    .line 552
+    .line 592
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
 
-    if-nez v1, :cond_19
+    if-nez v0, :cond_19
 
-    move-object v6, v9
+    move-object v6, v10
 
-    goto :goto_d
+    goto :goto_c
 
     :cond_19
-    move-object v6, v1
+    move-object v6, v0
 
-    :goto_d
+    :goto_c
     const/high16 v7, 0x41200000    # 10.0f
 
     const v4, -0x26e1d9d0
@@ -4346,7 +4381,7 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 553
+    .line 593
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
     const-string v6, "\u89e3\u5c01\u5e76\u5237\u65b0\u8054\u673a"
@@ -4363,17 +4398,102 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    .line 554
-    invoke-direct/range {p0 .. p1}, Lcom/gnsj/GnsjBridge$OverlayView;->drawRosterPanel(Landroid/graphics/Canvas;)V
+    .line 594
+    iget-object v0, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
 
-    .line 555
+    invoke-virtual {v0}, Landroid/graphics/RectF;->width()F
+
+    move-result v0
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+
+    const/4 v1, 0x0
+
+    cmpl-float v0, v0, v1
+
+    if-lez v0, :cond_1d
+
+    .line 595
+    nop
+
+    .line 596
+    :try_start_2
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$500()Z
+
+    move-result v13
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_0
+
+    goto :goto_d
+
+    :catchall_0
+    move-exception v0
+
+    const/4 v13, 0x1
+
+    .line 597
+    :goto_d
+    :try_start_3
+    iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    if-eqz v13, :cond_1a
+
+    const v0, -0x19b5cbf0
+
+    goto :goto_e
+
+    :cond_1a
+    const v0, -0x26d5cfc8
+
+    :goto_e
+    move v4, v0
+
+    if-eqz v13, :cond_1b
+
+    const/16 v0, -0x2ab1
+
     goto :goto_f
 
-    .line 556
-    :cond_1a
+    :cond_1b
+    const v0, -0x6f5b52
+
+    :goto_f
+    move v5, v0
+
+    .line 598
+    if-eqz v13, :cond_1c
+
+    const-string v0, "\u5149\u5f71\u7f8e\u5316: \u5f00"
+
+    goto :goto_10
+
+    :cond_1c
+    const-string v0, "\u5149\u5f71\u7f8e\u5316: \u5173"
+
+    :goto_10
+    move-object v6, v0
+
+    .line 597
+    const/high16 v7, 0x41300000    # 11.0f
+
+    move-object/from16 v1, p0
+
+    move-object/from16 v2, p1
+
+    invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
+
+    .line 600
+    :cond_1d
+    invoke-direct/range {p0 .. p1}, Lcom/gnsj/GnsjBridge$OverlayView;->drawRosterPanel(Landroid/graphics/Canvas;)V
+
+    .line 601
+    goto :goto_12
+
+    .line 602
+    :cond_1e
     invoke-direct/range {p0 .. p0}, Lcom/gnsj/GnsjBridge$OverlayView;->updateRects()V
 
-    .line 557
+    .line 603
     iget-object v3, v8, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
     const-string v6, "\u89e3\u5c01/\u5237\u65b0\u8054\u673a"
@@ -4390,44 +4510,44 @@
 
     invoke-direct/range {v1 .. v7}, Lcom/gnsj/GnsjBridge$OverlayView;->drawButton(Landroid/graphics/Canvas;Landroid/graphics/RectF;IILjava/lang/String;F)V
 
-    goto :goto_f
+    goto :goto_12
 
-    .line 451
-    :cond_1b
-    :goto_e
+    .line 491
+    :cond_1f
+    :goto_11
     const-wide/16 v0, 0x32
 
     invoke-virtual {v8, v0, v1}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidateDelayed(J)V
-    :try_end_1
-    .catchall {:try_start_1 .. :try_end_1} :catchall_0
+    :try_end_3
+    .catchall {:try_start_3 .. :try_end_3} :catchall_1
 
     return-void
 
-    .line 559
-    :catchall_0
+    .line 605
+    :catchall_1
     move-exception v0
 
-    :goto_f
+    :goto_12
     nop
 
-    .line 560
+    .line 606
     const-wide/16 v0, 0x1e
 
     invoke-virtual {v8, v0, v1}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidateDelayed(J)V
 
-    .line 561
+    .line 607
     return-void
 .end method
 
 .method protected onSizeChanged(IIII)V
     .locals 0
 
-    .line 260
+    .line 284
     invoke-super {p0, p1, p2, p3, p4}, Landroid/view/View;->onSizeChanged(IIII)V
 
-    .line 261
+    .line 285
     :try_start_0
-    invoke-static {p1, p2}, Lcom/gnsj/GnsjBridge;->access$200(II)V
+    invoke-static {p1, p2}, Lcom/gnsj/GnsjBridge;->access$300(II)V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
@@ -4436,7 +4556,7 @@
     :catchall_0
     move-exception p1
 
-    .line 262
+    .line 286
     :goto_0
     return-void
 .end method
@@ -4444,10 +4564,10 @@
 .method public onTouchEvent(Landroid/view/MotionEvent;)Z
     .locals 9
 
-    .line 266
+    .line 290
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->updateRects()V
 
-    .line 267
+    .line 291
     invoke-virtual {p1}, Landroid/view/MotionEvent;->getX()F
 
     move-result v0
@@ -4456,210 +4576,251 @@
 
     move-result v1
 
-    .line 268
+    .line 292
     invoke-virtual {p1}, Landroid/view/MotionEvent;->getActionMasked()I
 
     move-result p1
 
-    .line 271
+    .line 295
+    iget-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    invoke-virtual {v2}, Landroid/graphics/RectF;->width()F
+
+    move-result v2
+
+    const/4 v3, 0x0
+
+    cmpl-float v2, v2, v3
+
+    const/4 v4, 0x0
+
+    const/4 v5, 0x1
+
+    if-lez v2, :cond_2
+
+    iget-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBeauty:Landroid/graphics/RectF;
+
+    invoke-virtual {v2, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result v2
+
+    if-eqz v2, :cond_2
+
+    .line 296
+    if-nez p1, :cond_1
+
+    .line 298
+    :try_start_0
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$400()V
+
+    .line 299
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$500()Z
+
+    move-result p1
+
+    .line 300
+    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    const-string v1, "gnsj_beauty_gfx"
+
+    invoke-virtual {v0, v1, v4}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+
+    move-result-object v0
+
+    invoke-interface {v0}, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+
+    move-result-object v0
+
+    const-string v1, "on"
+
+    invoke-interface {v0, v1, p1}, Landroid/content/SharedPreferences$Editor;->putBoolean(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;
+
+    move-result-object v0
+
+    invoke-interface {v0}, Landroid/content/SharedPreferences$Editor;->apply()V
+
+    .line 301
+    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    .line 302
+    if-eqz p1, :cond_0
+
+    const-string p1, "\u5149\u5f71\u7f8e\u5316\u5df2\u5f00\u542f\uff08\u6696\u9633/\u9634\u5f71\u589e\u5f3a/\u5404\u5411\u5f02\u6027\u8fc7\u6ee4\uff09"
+
+    goto :goto_0
+
+    :cond_0
+    const-string p1, "\u5149\u5f71\u7f8e\u5316\u5df2\u5173\u95ed\uff08\u5df2\u6062\u590d\u539f\u7248\u5149\u7167\u53c2\u6570\uff09"
+
+    .line 301
+    :goto_0
+    invoke-static {v0, p1, v4}, Landroid/widget/Toast;->makeText(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;
+
+    move-result-object p1
+
+    .line 303
+    invoke-virtual {p1}, Landroid/widget/Toast;->show()V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_1
+
+    .line 304
+    :catchall_0
+    move-exception p1
+
+    :goto_1
+    nop
+
+    .line 305
+    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidate()V
+
+    .line 307
+    :cond_1
+    return v5
+
+    .line 311
+    :cond_2
     iget-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRefresh:Landroid/graphics/RectF;
 
     invoke-virtual {v2, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result v2
 
-    const/4 v3, 0x0
+    if-eqz v2, :cond_4
 
-    const/4 v4, 0x1
+    .line 312
+    if-nez p1, :cond_3
 
-    if-eqz v2, :cond_1
+    .line 314
+    :try_start_1
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$600()V
 
-    .line 272
-    if-nez p1, :cond_0
-
-    .line 274
-    :try_start_0
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$300()V
-
-    .line 275
+    .line 315
     invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
 
     move-result-object p1
 
     const-string v0, "\u6b63\u5728\u89e3\u5c01\u5e76\u5237\u65b0\u8054\u673a\uff0c\u65e0\u9700\u8fdb\u5355\u673a\u2026"
 
-    invoke-static {p1, v0, v3}, Landroid/widget/Toast;->makeText(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;
+    invoke-static {p1, v0, v4}, Landroid/widget/Toast;->makeText(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;
 
     move-result-object p1
 
     invoke-virtual {p1}, Landroid/widget/Toast;->show()V
-    :try_end_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
 
-    goto :goto_0
+    goto :goto_2
 
-    .line 276
-    :catchall_0
+    .line 316
+    :catchall_1
     move-exception p1
 
-    :goto_0
+    :goto_2
     nop
 
-    .line 277
+    .line 317
     invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidate()V
 
-    .line 279
-    :cond_0
-    return v4
+    .line 319
+    :cond_3
+    return v5
 
-    .line 281
-    :cond_1
+    .line 321
+    :cond_4
     iget v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
 
-    const/4 v5, 0x2
+    const/4 v6, 0x2
 
-    if-eq v2, v5, :cond_2
+    if-eq v2, v6, :cond_5
 
-    return v3
+    return v4
 
-    .line 284
-    :cond_2
+    .line 324
+    :cond_5
     iget-object v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterBg:Landroid/graphics/RectF;
 
     invoke-virtual {v2, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result v2
 
-    const/4 v6, 0x3
-
-    const/4 v7, 0x0
+    const/4 v7, 0x3
 
     const/high16 v8, -0x40800000    # -1.0f
 
-    if-eqz v2, :cond_12
+    if-eqz v2, :cond_15
 
-    .line 285
-    if-nez p1, :cond_c
+    .line 325
+    if-nez p1, :cond_f
 
-    .line 286
+    .line 326
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRosterHdr:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result p1
 
-    if-eqz p1, :cond_3
+    if-eqz p1, :cond_6
 
-    .line 287
+    .line 327
     iget-boolean p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
-    xor-int/2addr p1, v4
+    xor-int/2addr p1, v5
 
     iput-boolean p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
-    .line 288
+    .line 328
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    .line 289
+    .line 329
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->updateRects()V
 
-    .line 290
-    return v4
+    .line 330
+    return v5
 
-    .line 292
-    :cond_3
+    .line 332
+    :cond_6
     iget-boolean p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
-    if-nez p1, :cond_4
+    if-nez p1, :cond_7
 
-    return v4
+    return v5
 
-    .line 293
-    :cond_4
+    .line 333
+    :cond_7
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rClearSel:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result p1
 
-    if-eqz p1, :cond_5
+    if-eqz p1, :cond_8
 
-    .line 294
-    :try_start_1
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$400()V
-    :try_end_1
-    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+    .line 334
+    :try_start_2
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->access$700()V
+    :try_end_2
+    .catchall {:try_start_2 .. :try_end_2} :catchall_2
 
-    goto :goto_1
+    goto :goto_3
 
-    :catchall_1
+    :catchall_2
     move-exception p1
 
-    .line 295
-    :goto_1
-    return v4
+    .line 335
+    :goto_3
+    return v5
 
-    .line 297
-    :cond_5
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_7
-
-    .line 298
-    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    if-lez p1, :cond_6
-
-    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    sub-int/2addr p1, v4
-
-    iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    .line 299
-    :cond_6
-    return v4
-
-    .line 301
-    :cond_7
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageNext:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_9
-
-    .line 302
-    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->totalPages()I
-
-    move-result v0
-
-    sub-int/2addr v0, v4
-
-    if-ge p1, v0, :cond_8
-
-    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    add-int/2addr p1, v4
-
-    iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    .line 303
+    .line 337
     :cond_8
-    return v4
-
-    .line 305
-    :cond_9
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageInfo:Landroid/graphics/RectF;
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPagePrev:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
@@ -4667,60 +4828,116 @@
 
     if-eqz p1, :cond_a
 
-    .line 306
+    .line 338
+    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    if-lez p1, :cond_9
+
+    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    sub-int/2addr p1, v5
+
+    iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    .line 339
+    :cond_9
+    return v5
+
+    .line 341
+    :cond_a
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageNext:Landroid/graphics/RectF;
+
+    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_c
+
+    .line 342
+    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->totalPages()I
+
+    move-result v0
+
+    sub-int/2addr v0, v5
+
+    if-ge p1, v0, :cond_b
+
+    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    add-int/2addr p1, v5
+
+    iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    .line 343
+    :cond_b
+    return v5
+
+    .line 345
+    :cond_c
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPageInfo:Landroid/graphics/RectF;
+
+    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_d
+
+    .line 346
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->jumpToSelectedPage()V
 
-    .line 307
-    return v4
+    .line 347
+    return v5
 
-    .line 309
-    :cond_a
+    .line 349
+    :cond_d
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsTop:F
 
     cmpl-float p1, v1, p1
 
-    if-ltz p1, :cond_b
+    if-ltz p1, :cond_e
 
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsBottom:F
 
     cmpg-float p1, v1, p1
 
-    if-gtz p1, :cond_b
+    if-gtz p1, :cond_e
 
-    .line 310
+    .line 350
     iput v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     iput v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    .line 311
-    return v4
+    .line 351
+    return v5
 
-    .line 313
-    :cond_b
-    return v4
+    .line 353
+    :cond_e
+    return v5
 
-    .line 315
-    :cond_c
+    .line 355
+    :cond_f
     iget v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    cmpl-float v2, v2, v7
+    cmpl-float v2, v2, v3
 
-    if-ltz v2, :cond_11
+    if-ltz v2, :cond_14
 
-    .line 316
-    if-eq p1, v4, :cond_d
+    .line 356
+    if-eq p1, v5, :cond_10
 
-    if-ne p1, v6, :cond_11
+    if-ne p1, v7, :cond_14
 
-    .line 317
-    :cond_d
-    if-ne p1, v4, :cond_10
+    .line 357
+    :cond_10
+    if-ne p1, v5, :cond_13
 
     iget-boolean p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rosterOpen:Z
 
-    if-eqz p1, :cond_10
+    if-eqz p1, :cond_13
 
-    .line 318
+    .line 358
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     sub-float/2addr v0, p1
@@ -4729,25 +4946,25 @@
 
     sub-float/2addr v1, p1
 
-    .line 319
+    .line 359
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->totalPages()I
 
     move-result p1
 
-    .line 320
+    .line 360
     invoke-static {v1}, Ljava/lang/Math;->abs(F)F
 
     move-result v2
 
-    const/high16 v3, 0x42000000    # 32.0f
+    const/high16 v4, 0x42000000    # 32.0f
 
-    iget v5, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
+    iget v6, p0, Lcom/gnsj/GnsjBridge$OverlayView;->dp:F
 
-    mul-float/2addr v5, v3
+    mul-float/2addr v6, v4
 
-    cmpl-float v2, v2, v5
+    cmpl-float v2, v2, v6
 
-    if-lez v2, :cond_f
+    if-lez v2, :cond_12
 
     invoke-static {v1}, Ljava/lang/Math;->abs(F)F
 
@@ -4755,51 +4972,51 @@
 
     invoke-static {v0}, Ljava/lang/Math;->abs(F)F
 
-    move-result v3
+    move-result v4
 
-    cmpl-float v2, v2, v3
+    cmpl-float v2, v2, v4
 
-    if-lez v2, :cond_f
+    if-lez v2, :cond_12
 
-    .line 322
-    cmpg-float v0, v1, v7
+    .line 362
+    cmpg-float v0, v1, v3
 
-    if-gez v0, :cond_e
+    if-gez v0, :cond_11
 
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    sub-int/2addr p1, v4
+    sub-int/2addr p1, v5
 
-    if-ge v0, p1, :cond_e
+    if-ge v0, p1, :cond_11
 
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    add-int/2addr p1, v4
+    add-int/2addr p1, v5
 
     iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    goto :goto_2
+    goto :goto_4
 
-    .line 323
-    :cond_e
-    cmpl-float p1, v1, v7
+    .line 363
+    :cond_11
+    cmpl-float p1, v1, v3
 
-    if-lez p1, :cond_10
-
-    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
-
-    if-lez p1, :cond_10
+    if-lez p1, :cond_13
 
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    sub-int/2addr p1, v4
+    if-lez p1, :cond_13
+
+    iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
+
+    sub-int/2addr p1, v5
 
     iput p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
-    goto :goto_2
+    goto :goto_4
 
-    .line 324
-    :cond_f
+    .line 364
+    :cond_12
     float-to-double v2, v0
 
     float-to-double v0, v1
@@ -4818,9 +5035,9 @@
 
     cmpg-double p1, v0, v2
 
-    if-gez p1, :cond_10
+    if-gez p1, :cond_13
 
-    .line 326
+    .line 366
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rRowsTop:F
@@ -4843,12 +5060,12 @@
 
     double-to-int p1, v0
 
-    .line 327
+    .line 367
     iget v0, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rPage:I
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
-    invoke-static {v4, v1}, Ljava/lang/Math;->max(II)I
+    invoke-static {v5, v1}, Ljava/lang/Math;->max(II)I
 
     move-result v1
 
@@ -4856,20 +5073,20 @@
 
     add-int/2addr v0, p1
 
-    .line 328
-    if-ltz p1, :cond_10
+    .line 368
+    if-ltz p1, :cond_13
 
     iget v1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rK:I
 
-    if-ge p1, v1, :cond_10
+    if-ge p1, v1, :cond_13
 
-    if-ltz v0, :cond_10
+    if-ltz v0, :cond_13
 
     iget p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rCount:I
 
-    if-ge v0, p1, :cond_10
+    if-ge v0, p1, :cond_13
 
-    .line 329
+    .line 369
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rBuf:[F
 
     mul-int/lit8 v0, v0, 0xa
@@ -4878,56 +5095,56 @@
 
     float-to-int p1, p1
 
-    .line 330
-    if-lez p1, :cond_10
+    .line 370
+    if-lez p1, :cond_13
 
-    .line 331
-    :try_start_2
-    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$500(I)V
-    :try_end_2
-    .catchall {:try_start_2 .. :try_end_2} :catchall_2
+    .line 371
+    :try_start_3
+    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$800(I)V
+    :try_end_3
+    .catchall {:try_start_3 .. :try_end_3} :catchall_3
 
-    goto :goto_2
+    goto :goto_4
 
-    :catchall_2
+    :catchall_3
     move-exception p1
 
-    .line 336
-    :cond_10
-    :goto_2
+    .line 376
+    :cond_13
+    :goto_4
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    .line 339
-    :cond_11
-    return v4
+    .line 379
+    :cond_14
+    return v5
 
-    .line 340
-    :cond_12
+    .line 380
+    :cond_15
     iget v2, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    cmpl-float v2, v2, v7
+    cmpl-float v2, v2, v3
 
-    if-ltz v2, :cond_13
+    if-ltz v2, :cond_16
 
-    .line 341
+    .line 381
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownX:F
 
     iput v8, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rowDownY:F
 
-    .line 344
-    :cond_13
-    if-eqz p1, :cond_16
+    .line 384
+    :cond_16
+    if-eqz p1, :cond_19
 
-    .line 346
+    .line 386
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result p1
 
-    if-nez p1, :cond_14
+    if-nez p1, :cond_17
 
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
 
@@ -4935,16 +5152,16 @@
 
     move-result p1
 
-    if-nez p1, :cond_14
+    if-nez p1, :cond_17
 
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
 
-    .line 347
+    .line 387
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result p1
 
-    if-nez p1, :cond_14
+    if-nez p1, :cond_17
 
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
 
@@ -4952,50 +5169,18 @@
 
     move-result p1
 
-    if-nez p1, :cond_14
+    if-nez p1, :cond_17
 
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
 
-    .line 348
+    .line 388
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
     move-result p1
 
-    if-nez p1, :cond_14
+    if-nez p1, :cond_17
 
     iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_15
-
-    :cond_14
-    move v3, v4
-
-    .line 346
-    :cond_15
-    return v3
-
-    .line 351
-    :cond_16
-    :try_start_3
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_17
-
-    invoke-static {v4}, Lcom/gnsj/GnsjBridge;->access$600(I)V
-
-    return v4
-
-    .line 352
-    :cond_17
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
@@ -5003,27 +5188,17 @@
 
     if-eqz p1, :cond_18
 
-    invoke-static {v5}, Lcom/gnsj/GnsjBridge;->access$600(I)V
+    :cond_17
+    move v4, v5
 
-    return v4
-
-    .line 353
+    .line 386
     :cond_18
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
-
-    move-result p1
-
-    if-eqz p1, :cond_19
-
-    invoke-static {v6}, Lcom/gnsj/GnsjBridge;->access$600(I)V
-
     return v4
 
-    .line 354
+    .line 391
     :cond_19
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
+    :try_start_4
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTitle:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
@@ -5031,15 +5206,13 @@
 
     if-eqz p1, :cond_1a
 
-    const/4 p1, 0x4
+    invoke-static {v5}, Lcom/gnsj/GnsjBridge;->access$900(I)V
 
-    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$600(I)V
+    return v5
 
-    return v4
-
-    .line 355
+    .line 392
     :cond_1a
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rTarget:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
@@ -5047,23 +5220,13 @@
 
     if-eqz p1, :cond_1b
 
-    const/4 p1, 0x5
+    invoke-static {v6}, Lcom/gnsj/GnsjBridge;->access$900(I)V
 
-    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$600(I)V
+    return v5
 
-    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidate()V
-
-    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
-
-    move-result-object p1
-
-    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$700(Landroid/content/Context;)V
-
-    return v4
-
-    .line 356
+    .line 393
     :cond_1b
-    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rMode:Landroid/graphics/RectF;
 
     invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
 
@@ -5071,19 +5234,73 @@
 
     if-eqz p1, :cond_1c
 
+    invoke-static {v7}, Lcom/gnsj/GnsjBridge;->access$900(I)V
+
+    return v5
+
+    .line 394
+    :cond_1c
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rAuto:Landroid/graphics/RectF;
+
+    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_1d
+
+    const/4 p1, 0x4
+
+    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$900(I)V
+
+    return v5
+
+    .line 395
+    :cond_1d
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevRnd:Landroid/graphics/RectF;
+
+    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_1e
+
+    const/4 p1, 0x5
+
+    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$900(I)V
+
+    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->postInvalidate()V
+
+    invoke-virtual {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->getContext()Landroid/content/Context;
+
+    move-result-object p1
+
+    invoke-static {p1}, Lcom/gnsj/GnsjBridge;->access$1000(Landroid/content/Context;)V
+
+    return v5
+
+    .line 396
+    :cond_1e
+    iget-object p1, p0, Lcom/gnsj/GnsjBridge$OverlayView;->rDevCus:Landroid/graphics/RectF;
+
+    invoke-virtual {p1, v0, v1}, Landroid/graphics/RectF;->contains(FF)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_1f
+
     invoke-direct {p0}, Lcom/gnsj/GnsjBridge$OverlayView;->showCustomDevDialog()V
-    :try_end_3
-    .catchall {:try_start_3 .. :try_end_3} :catchall_3
+    :try_end_4
+    .catchall {:try_start_4 .. :try_end_4} :catchall_4
 
-    return v4
+    return v5
 
-    .line 357
-    :catchall_3
+    .line 397
+    :catchall_4
     move-exception p1
 
-    :cond_1c
+    :cond_1f
     nop
 
-    .line 358
-    return v3
+    .line 398
+    return v4
 .end method

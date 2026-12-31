@@ -1,0 +1,45 @@
+清道夫美化版 (com.gnsj.scavskin) - 第三方开源美术资源与许可证说明
+================================================================
+本包基于用户自用的功能世界清道夫 v1.0.6 (Polyfield 0.7.6, Unity 2022.3.62f3)，
+仅替换/增强本地客户端美术显示资源（贴图、法线、材质、手持武器/手榴弹视觉模型、天空全景、
+本地光照阴影画质设置），不修改网络同步、碰撞体、弹道、伤害或任何联机判定，纯抹杀功能保持 0 新增玩法 hook。
+
+所有引入的第三方美术素材均来自 GitHub 上明确以 CC0 (Creative Commons Zero 1.0) 发布的仓库，
+未使用任何商业游戏（CS / 使命召唤 / 战地 / 和平精英等）解包或盗提取资源。
+感谢以下原作者与 GitHub 镜像整理者：
+
+1. Poly Haven (https://polyhaven.com) —— 所有资源 CC0 1.0
+   GitHub 镜像仓库 (zuujis-cc0, CC0-1.0, 含 MANIFEST.tsv 与校验脚本):
+   - zuujis-cc0/polyhaven-models-weapons:
+     * bolt_action_rifle_7_62 (栓动步枪 1K glTF + PBR 贴图)
+     * service_pistol (手枪 1K glTF + PBR 贴图)
+     * stick_grenade (木柄手榴弹 1K glTF + PBR 贴图)
+   - zuujis-cc0/polyhaven-hdris-pure-skies:
+     * kloofendal_48d_partly_cloudy_puresky (清晨多云蓝天 HDRI)
+     * qwantani_sunrise_puresky (日出 HDRI)
+     * kloofendal_overcast_puresky (午后阴天 HDRI)
+     （转换为 2048x1024 LDR ETC 全景图用于替换原版三张天空贴图）
+
+2. ambientCG (https://ambientcg.com) —— 所有材质贴图 CC0 1.0
+   GitHub 镜像仓库 (zuujis-cc0/ambientcg-materials-*, CC0-1.0):
+   Wood007, Metal016, Metal011, Metal025, MetalPlates001, Fabric013, Fabric021,
+   Grass003, Ground007, Gravel012, Snow007A, Rock001, Concrete012, Planks015,
+   WoodSiding010, WoodSiding012, RoofingTiles013D, Rust006, Bark007 等
+   的 Color 与 NormalGL 贴图（用于地形、军服布料、沙袋、砖木、金属表面及法线细节精修）。
+
+3. Quaternius (https://quaternius.com) —— CC0 1.0
+   GitHub 仓库: zuujis-cc0/opengameart-quaternius-3d-art (CC0-1.0，源 OpenGameArt CC0 条目)
+   使用包:
+   - Ultimate Gun Pack (AssaultRifle_2, AssaultRifle_3, SubmachineGun_2, SubmachineGun_4, SubmachineGun_5, Pistol_2 等 OBJ)
+   - GunPack Vol.1 (RocketLauncher.obj)
+   - FPS Pack (Rifle.obj, SniperRifle.obj)
+
+4. OpenGameArt 上以 CC0 发布的具体条目 (经 GitHub 镜像 zuujis-cc0 收录，仓库 README 明确 CC0):
+   - low-poly-weapon-pack (来源仓库 zuujis-cc0/opengameart-3d-art-2): sniper.obj
+   - low-poly-guns-0 / pack_de_armas_3d_0 (来源仓库 zuujis-cc0/opengameart-3d-art-10):
+     kar98k.obj, STG-44.obj, RPG-7.obj
+   - Soviet_Assault_Rifle (来源仓库 zuujis-cc0/opengameart-3d-art-18): Soviet_Assault_Rifle.obj
+   - mk2-grenade (来源仓库 zuujis-cc0/opengameart-3d-art-5): mk2_grenade.glb
+
+5. 程序化生成内容（本项目原创）:
+   - 军服布料织纹法线、从图集亮度生成的切线凹凸法线、坦克迷彩重配色图案等。

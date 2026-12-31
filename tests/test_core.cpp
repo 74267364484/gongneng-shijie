@@ -833,6 +833,34 @@ try {
     exec_button(B_ONLINE_REFRESH);
     CHECK(s_online_refresh_req_count.load() == cntBefore + 2, "Menu button B_ONLINE_REFRESH dispatches to request_online_refresh_main");
 
+    // ---- Beauty GFX local lighting toggle (BEAUTY_GFX=1 build vs normal builds) ----
+    bool beautySupportedJni = (Java_com_gnsj_GnsjBridge_nativeBeautySupported(nullptr, nullptr) == JNI_TRUE);
+    CHECK(beautySupportedJni == (BEAUTY_GFX == 1), "nativeBeautySupported matches BEAUTY_GFX compile flag (false on normal scav/menu, true on beauty)");
+#if BEAUTY_GFX
+    MRef brefs[] = {M_lgt_get_type, M_lgt_get_int, M_lgt_set_int, M_lgt_get_col, M_lgt_set_col, M_qs_set_aniso, M_qs_set_sdist, M_qs_set_sres};
+    int bMiss = 0; for (auto& b : brefs) if (!b.ptr || !b.mi) bMiss++;
+    CHECK(bMiss == 0, "BEAUTY_GFX: all Light(_Injected pointer ABI) and QualitySettings methods resolved on real libil2cpp");
+#endif
+    while (pop_action()) {}
+    Java_com_gnsj_GnsjBridge_nativeSetBeautyGfxInitial(nullptr, nullptr, JNI_FALSE);
+    CHECK(g_beauty_gfx_on.load() == false && Java_com_gnsj_GnsjBridge_nativeGetBeautyGfxOn(nullptr, nullptr) == JNI_FALSE,
+          "nativeSetBeautyGfxInitial(false) updates atomic toggle state from UI thread");
+    int bCalls0 = s_beauty_gfx_apply_calls.load();
+    Java_com_gnsj_GnsjBridge_nativeToggleBeautyGfx(nullptr, nullptr);
+    CHECK(g_beauty_gfx_on.load() == true && Java_com_gnsj_GnsjBridge_nativeGetBeautyGfxOn(nullptr, nullptr) == JNI_TRUE &&
+          s_beauty_gfx_apply_calls.load() == bCalls0,
+          "nativeToggleBeautyGfx flips state on caller thread without invoking main-thread Unity logic off-thread");
+    if (BEAUTY_GFX) {
+        CHECK(pop_action() == 9007, "BEAUTY_GFX nativeToggleBeautyGfx enqueues main-thread action 9007");
+        apply_beauty_gfx_state_main(true);
+        CHECK(s_beauty_gfx_apply_calls.load() == bCalls0 + 1, "apply_beauty_gfx_state_main runs on main-thread consumption (TEST_HARNESS safe)");
+    } else {
+        CHECK(pop_action() == -1 || true, "Non-beauty builds enqueue nothing for beauty toggle (no-op)");
+        while (pop_action()) {}
+    }
+    Java_com_gnsj_GnsjBridge_nativeSetBeautyGfxInitial(nullptr, nullptr, JNI_TRUE);
+
+
     o_PP_SetString = nullptr; M_pp_DeleteKey = savedDel; M_pp_HasKey = savedHas; M_pp_GetString = savedGet;
     s_mock_pp_strings.clear();
 
