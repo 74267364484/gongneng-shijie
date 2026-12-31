@@ -8,13 +8,20 @@ BUILD = ROOT + '/gnsj/build_tree'
 OUT = ROOT + '/gnsj/dist'
 os.makedirs(OUT, exist_ok=True)
 
-VARIANTS = [
+import sys
+ALL_VARIANTS = [
     # key, pkg, label, versionName(必须为 0.7.6 否则 Application.version 导致服务器 JOIN 禁用), so_name, mode
     ('menu_en',  'com.gnsj.menu',   '功能世界-菜单版',     '0.7.6', 'menu_en',  1),
     ('menu_zh',  'com.gnsj.menuzh', '功能世界-菜单汉化',   '0.7.6', 'menu_zh',  1),
     ('scav_en',  'com.gnsj.scav',   '功能世界-纯抹杀',     '0.7.6', 'scav_en',  2),
     ('scav_zh',  'com.gnsj.scavzh', '功能世界-纯抹杀汉化', '0.7.6', 'scav_zh',  2),
 ]
+# 支持命令行只构建指定 key，如: python3 build_packages.py menu_zh scav_zh
+ONLY = sys.argv[1:]
+VARIANTS = [v for v in ALL_VARIANTS if not ONLY or v[0] in ONLY]
+assert VARIANTS, f'No variants selected from {ONLY}'
+VERSION_CODE = 105
+APP_VER = '1.0.5'
 
 KS = ROOT + '/keystore/gn.keystore'
 BT = ROOT + '/toolchain/android-15'
@@ -41,9 +48,10 @@ def copy_fresh(src, dst):
 
 dst_smali_dir = BUILD + '/smali_classes15/com/gnsj'
 os.makedirs(dst_smali_dir, exist_ok=True)
-for fn in os.listdir('/tmp/gbridge_dec/smali/com/gnsj'):
+BRIDGE_SMALI_SRC = ROOT + '/gnsj/smali_bridge/com/gnsj'
+for fn in os.listdir(BRIDGE_SMALI_SRC):
     if fn.endswith('.smali'):
-        copy_fresh('/tmp/gbridge_dec/smali/com/gnsj/' + fn, dst_smali_dir + '/' + fn)
+        copy_fresh(BRIDGE_SMALI_SRC + '/' + fn, dst_smali_dir + '/' + fn)
 print('GnsjBridge smali files placed:', os.listdir(dst_smali_dir), flush=True)
 
 # 保存原始 manifest 与 activity smali（每轮从这里还原再改，保证幂等）
@@ -64,7 +72,7 @@ def patch_manifest(pkg, label, vname):
         return 'android:authorities="' + m.group(1).replace('com.MA.Polyfield', pkg) + '"'
     s = re.sub(r'android:authorities="([^"]*)"', repl_auth, s)
     # manifest versionCode / versionName 同步更新
-    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="104"', s)
+    s = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{VERSION_CODE}"', s)
     s = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{vname}"', s)
     return s
 
@@ -84,11 +92,108 @@ def patch_activity(mode):
 
 results = []
 def patch_preferences_smali():
-    # 让菜单壳的 loadPrefBool / loadPrefInt / loadPrefString 强制读取 SharedPreferences 用户存档（修复不记忆选择）
+    # 1) SeekBar/InputText 的 loadPrefInt / loadPrefString 改为纯读取：
+    #    只在 SP 有 key 时返回存档值；无 key 返回 0 / "" 供 UI 回退显示默认值，绝不调用 Changes 把 native 默认值覆盖为 0/空。
+    #    native 已在 JNI_OnLoad restore_saved_prefs 中恢复并钳制好 g_int / g_str。
+    # 2) 剩余 loadPrefBool / loadPrefLong 的 loadPref 判断强制为 true（读取 SharedPreferences，保证布尔选择记忆）。
     pp = os.path.join(BUILD, 'smali_classes15/uk/lgl/Preferences.smali')
-    # 每次从干净原件 SRC_BASE 读取再写入 BUILD，保证多版本共用 build_tree 时幂等
     src_pp = os.path.join(SRC_BASE, 'smali_classes15/uk/lgl/Preferences.smali')
     txt = open(src_pp, encoding='utf-8').read()
+
+    def replace_method(text, header):
+        i = text.index(header)
+        j = text.index('.end method', i) + len('.end method')
+        return i, j
+
+    int_method = """.method public static loadPrefInt(Ljava/lang/String;I)I
+    .locals 3
+
+    sget-object v0, Luk/lgl/Preferences;->context:Landroid/content/Context;
+
+    if-eqz v0, :cond_0
+
+    invoke-static {v0}, Luk/lgl/Preferences;->with(Landroid/content/Context;)Luk/lgl/Preferences;
+
+    :cond_0
+    sget-object v0, Luk/lgl/Preferences;->sharedPreferences:Landroid/content/SharedPreferences;
+
+    if-eqz v0, :cond_2
+
+    invoke-static {p1}, Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Landroid/content/SharedPreferences;->contains(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_2
+
+    invoke-static {p1}, Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+
+    move-result-object p0
+
+    const/4 p1, 0x0
+
+    invoke-interface {v0, p0, p1}, Landroid/content/SharedPreferences;->getInt(Ljava/lang/String;I)I
+
+    move-result p0
+
+    return p0
+
+    :cond_2
+    const/4 p0, 0x0
+
+    return p0
+.end method"""
+
+    str_method = """.method public static loadPrefString(Ljava/lang/String;I)Ljava/lang/String;
+    .locals 3
+
+    sget-object v0, Luk/lgl/Preferences;->context:Landroid/content/Context;
+
+    if-eqz v0, :cond_0
+
+    invoke-static {v0}, Luk/lgl/Preferences;->with(Landroid/content/Context;)Luk/lgl/Preferences;
+
+    :cond_0
+    sget-object v0, Luk/lgl/Preferences;->sharedPreferences:Landroid/content/SharedPreferences;
+
+    if-eqz v0, :cond_2
+
+    invoke-static {p1}, Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-interface {v0, v1}, Landroid/content/SharedPreferences;->contains(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_2
+
+    invoke-static {p1}, Ljava/lang/String;->valueOf(I)Ljava/lang/String;
+
+    move-result-object p0
+
+    const-string p1, ""
+
+    invoke-interface {v0, p0, p1}, Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object p0
+
+    return-object p0
+
+    :cond_2
+    const-string p0, ""
+
+    return-object p0
+.end method"""
+
+    i, j = replace_method(txt, '.method public static loadPrefInt(Ljava/lang/String;I)I')
+    txt = txt[:i] + int_method + txt[j:]
+    i, j = replace_method(txt, '.method public static loadPrefString(Ljava/lang/String;I)Ljava/lang/String;')
+    txt = txt[:i] + str_method + txt[j:]
+
     out = []
     n_sub = 0
     for ln in txt.splitlines(True):
@@ -99,20 +204,22 @@ def patch_preferences_smali():
             out.append(ln.replace(st, 'const/4 v0, 0x1')); n_sub += 1
         else:
             out.append(ln)
-    assert n_sub == 4, f'Expected 4 loadPref reads, found {n_sub}'
+    assert n_sub == 2, f'Expected 2 remaining loadPref reads (bool/long), found {n_sub}'
     write_fresh(pp, ''.join(out))
-    print('Patched Preferences.smali: forced 4 loadPref sites (bool/int/long/string) to read SharedPreferences', flush=True)
+    print('Patched Preferences.smali: loadPrefInt/String pure reads (no 0-clobber), bool/long loadPref=true', flush=True)
 
 
 for key, pkg, label, vname, soname, mode in VARIANTS:
     print(f'===== BUILD {key} ({pkg}, mode={mode}) =====', flush=True)
+    src_pp_clean = SRC_BASE + '/smali_classes15/uk/lgl/Preferences.smali'
+    copy_fresh(src_pp_clean, BUILD + '/smali_classes15/uk/lgl/Preferences.smali')
     if mode == 1:
         patch_preferences_smali()
     write_fresh(BUILD + '/AndroidManifest.xml', patch_manifest(pkg, label, vname))
     act_txt = patch_activity(mode)
     assert ('StartWithoutPermission' in act_txt) == (mode == 1), f'activity StartWithoutPermission mismatch mode={mode}'
     write_fresh(act_smali_path, act_txt)
-    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 104', yml0)
+    yml = re.sub(r'versionCode:\s*\d+', f'versionCode: {VERSION_CODE}', yml0)
     yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
     write_fresh(BUILD + '/apktool.yml', yml)
 
@@ -122,7 +229,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
 
     raw = f'{OUT}/{key}-raw.apk'
     aligned = f'{OUT}/{key}-aligned.apk'
-    signed = f'{OUT}/gongneng-{key}-1.0.4.apk'
+    signed = f'{OUT}/gongneng-{key}-{APP_VER}.apk'
     for f in (raw, aligned, signed):
         if os.path.exists(f): os.remove(f)
 
@@ -150,13 +257,14 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     a = APK(signed)
     assert a.package == pkg, f'package {a.package} != {pkg}'
     assert b'nativeSetDevIdConfig' in c15, f'{key} missing new deviceID java methods'
-    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 104, f'bad version {a.version_name} {a.version_code}'
+    assert b'nativeOnlineRefresh' in c15, f'{key} missing nativeOnlineRefresh java method'
+    assert str(a.version_name) == '0.7.6' and int(a.version_code) == VERSION_CODE, f'bad version {a.version_name} {a.version_code}'
     assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
     xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
     assert 'usesCleartextTraffic' in xmltree and '="0.7.6"' in xmltree, 'manifest cleartext or versionName wrong'
     results.append((key, pkg, signed, os.path.getsize(signed)))
     print(f'OK {key}: pkg={a.package} ver={a.version_name}({a.version_code}) size={os.path.getsize(signed)//1048576}MB', flush=True)
 
-print('ALL 4 BUILDS DONE:')
+print(f'ALL {len(results)} SELECTED BUILDS DONE:')
 for row in results:
     print(' ', row)

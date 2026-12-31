@@ -147,10 +147,33 @@ static bool is_hex32(const std::string& s) {
 }
 
 static std::vector<std::string> s_mock_deleted_keys;
-static void mock_pp_delete_key_fn(void* k, const void*) { s_mock_deleted_keys.push_back(u16_to_utf8(k, 64)); }
+static std::unordered_map<std::string, std::string> s_mock_pp_strings;
+static void mock_pp_delete_key_fn(void* k, const void*) {
+    std::string key = u16_to_utf8(k, 64);
+    s_mock_deleted_keys.push_back(key);
+    s_mock_pp_strings.erase(key);
+}
+static bool mock_pp_has_key_fn(void* k, const void*) { return s_mock_pp_strings.count(u16_to_utf8(k, 64)) > 0; }
+static void* mock_pp_get_string_fn(void* k, const void*) {
+    auto it = s_mock_pp_strings.find(u16_to_utf8(k, 64));
+    return p_str_new(it == s_mock_pp_strings.end() ? "" : it->second.c_str());
+}
 static int g_mock_pp_set_calls = 0;
 static std::string g_mock_pp_last_key;
-static void mock_orig_pp_set_string(void* k, void* v, const void*) { g_mock_pp_set_calls++; g_mock_pp_last_key = u16_to_utf8(k, 64); }
+static void mock_orig_pp_set_string(void* k, void* v, const void*) {
+    g_mock_pp_set_calls++; g_mock_pp_last_key = u16_to_utf8(k, 64);
+    s_mock_pp_strings[g_mock_pp_last_key] = u16_to_utf8(v, 512);
+}
+
+static Vec3 g_fake_fx_vel = {5.0f, -1.0f, 0.0f};
+static void fake_o_PC_FixedUpdate(void* self, const void*) {
+    void* rb = rf<void*>(self, O_pc_rigid);
+    if (rb) fake_rb_setvel(rb, g_fake_fx_vel, nullptr);
+}
+static bool g_mock_in_vehicle = false;
+static bool fake_pv_isinvehicle(void* pv, const void*) { return g_mock_in_vehicle; }
+static void* g_mock_veh_rb = nullptr;
+static void* fake_veh_getrb_v(void* v, const void*) { return g_mock_veh_rb; }
 
 int main(int argc, char** argv) {
     setbuf(stdout, NULL); setbuf(stderr, NULL);
@@ -197,7 +220,7 @@ int main(int argc, char** argv) {
     bool anyDefOn = false; for (int i=0;i<4096;i++) if (g_on[i].load()) anyDefOn = true;
     CHECK(!anyDefOn, "Pure Scav: every cheat toggle g_on is false by default");
 #else
-    CHECK(g_hook_ok >= (ENABLE_ZH ? 29 : 28), "Menu build: all gameplay hooks + identity & ban-guard hooks installed");
+    CHECK(g_hook_ok == (ENABLE_ZH ? 28 : 27), "Menu build: gameplay hooks (Movement hook removed) + identity & ban-guard hooks installed");
     CHECK(!g_on[F_WALLCLIP].load() && !g_on[F_MODELCLIP].load() && !g_on[F_FLY].load() &&
           !g_on[F_LOWG].load() && !g_on[F_VEHFLY].load() && !g_on[F_AIRRES].load() && !g_on[F_DEVID_FAKE].load(),
           "Menu build: wallclip/modelclip/fly/lowg/vehfly/airrespawn/fakedevid all default OFF");
@@ -213,6 +236,10 @@ int main(int argc, char** argv) {
     MRef mrefs[] = {M_get_Local, M_pc_SetColliders, M_comp_tr, M_comp_go, M_obj_name, M_tr_getpos, M_tr_setpos, M_tr_fwd, M_tr_right, M_rb_getvel, M_rb_setvel, M_rb_setgrav, M_cam_w2s, M_cam_main, M_cam_setfov, M_anim_bone, M_pcb_Grenade, M_pcb_Shoot, M_pcb_PickUp, M_pcb_SelInv, M_pcb_CreateW, M_nb_netid, M_gm_getinst, M_mm_getinst, M_gm_SpawnVeh, M_mm_SpawnObj, M_mm_LoadMap, M_pc_CmdDmg, M_pc_CmdTeam, M_pc_CmdClass, M_pv_GetInOut, M_pv_CmdSyncTr, M_pv_CmdVehShoot, M_veh_LocalShoot, M_veh_GetRb, M_veh_Repair, M_pm_GetById, M_nm_GetById, M_res_findall, M_res_getbuiltin, M_font_dyn, M_text_setfont, M_text_getfont, M_text_gettext, M_phys_ignorecol};
     int badM = 0; for (auto& m : mrefs) if (!m.ptr) badM++;
     CHECK(badM == 0, "Every required method pointer resolved (missing==0)");
+    MRef mrefs2[] = {M_pp_Save, M_time_setts, M_nm_getsingleton, M_nm_isonline, M_nm_stopclient, M_nm_stophost, M_sm_load0, M_btn_getonClick, M_ue_invoke, M_ui_getinteract, M_in_gettext, M_in_settext, M_pv_IsInVehicle};
+    int badM2 = 0; for (auto& m : mrefs2) if (!m.ptr || !m.mi) badM2++;
+    CHECK(badM2 == 0, "All online-refresh & IsInVehicle method pointers resolved (missing==0)");
+    CHECK(M_sm_load0.ptr == (void*)(g_il2_base + 0x25d18b8), "SceneManager.LoadScene(int sceneBuildIndex) overload resolved to exact RVA 0x25d18b8 (not string overload)");
 
     // swap to mock functions
     M_comp_tr.ptr = (void*)fake_comp_tr; M_comp_go.ptr = (void*)fake_comp_go; M_obj_name.ptr = (void*)fake_obj_name;
@@ -229,7 +256,6 @@ int main(int argc, char** argv) {
     o_PC_IsGrounded = fake_o_IsGrounded; o_PC_SafeToDeploy = fake_o_SafeToDeploy; o_CmdDamage = fake_o_CmdDamage;
     o_PCB_CmdShoot = fake_o_PCB_CmdShoot;
     g_speed_off_for_test = O_pc_speed;
-    o_PC_Movement = fake_o_PC_Movement2;
     M_pc_SetColliders.ptr = (void*)&MockSetCol::fn;
     M_phys_ignorecol.ptr = (void*)&MockIgnore::fn;
 
@@ -338,12 +364,86 @@ try {
 printf("STEP 4\n"); fflush(stdout);
 try {
 
-    // 4. Speed movement restore
+    // 4. FixedUpdate horizontal velocity scaling & strict gravity ownership (fixes "can't run, can only fly")
+    void* rbM = alloc_mock(); wf<void*>(me, O_pc_rigid, rbM);
+    wf<uint8_t>(me, O_pc_ready, 1); wf<uint8_t>(me, O_pc_dead, 0);
     *(float*)((char*)me + O_pc_speed) = 5.0f;
-    g_on[F_SPEED].store(true); g_on[F_SLOW].store(false); g_int[S_SPEED].store(200); // 2x
-    g_seen_speed = -1;
-    h_PC_Movement(me, nullptr);
-    CHECK(fabsf(g_seen_speed - 10.0f) < 0.01f && fabsf(*(float*)((char*)me + O_pc_speed) - 5.0f) < 0.01f, "Speed boost gives 2x to Movement and restores after");
+    wf<uint8_t>(rbM, 0x900, 1); // default useGravity=true on mock rigidbody
+    M_pv_IsInVehicle.ptr = (void*)fake_pv_isinvehicle; g_mock_in_vehicle = false;
+    void (*savedOFx)(void*, const void*) = o_PC_FixedUpdate; o_PC_FixedUpdate = fake_o_PC_FixedUpdate;
+    g_fake_fx_vel = {5.0f, -1.0f, 0.0f};
+
+    g_on[F_SPEED].store(false); g_on[F_SLOW].store(false); g_on[F_SLIDE].store(false); g_on[F_FLY].store(false);
+    g_on[F_SINK].store(false); g_on[F_LOWG].store(false); g_on[F_WALLCLIP].store(false); g_on[F_VEHFLY].store(false);
+    h_PC_FixedUpdate(me, nullptr);
+    Vec3 v0 = fake_rb_getvel(rbM, nullptr);
+    CHECK(fabsf(v0.x - 5.0f) < 0.01f && fabsf(v0.y + 1.0f) < 0.01f, "All movement toggles OFF: native velocity passes through unchanged (no hook side effects)");
+
+#if !MODE_SCAV
+    // SeekBar 0-value from menu loadPrefInt must never clobber native SeekBar defaults to 0
+    g_int[S_SPEED].store(150);
+    Java_uk_lgl_Preferences_Changes(nullptr, nullptr, nullptr, S_SPEED, (jstring)nullptr, 0, (jlong)0, JNI_FALSE, (jstring)nullptr);
+    CHECK(g_int[S_SPEED].load() == 150, "Changes(S_SPEED, ival=0) clamps to SeekBar minV=150 instead of 0 (prevents 5% crawl speed)");
+    Java_uk_lgl_Preferences_Changes(nullptr, nullptr, nullptr, S_SPEED, (jstring)nullptr, 99999, (jlong)0, JNI_FALSE, (jstring)nullptr);
+    CHECK(g_int[S_SPEED].load() == 1000, "Changes(S_SPEED, 99999) clamps to SeekBar maxV=1000");
+#endif
+
+    // Simulate clobbered S_SPEED=0: horizontal speed must NEVER drop below normal speed
+    g_on[F_SPEED].store(true); g_int[S_SPEED].store(0);
+    g_fake_fx_vel = {5.0f, -1.0f, 0.0f};
+    h_PC_FixedUpdate(me, nullptr);
+    Vec3 vZero = fake_rb_getvel(rbM, nullptr);
+    CHECK(vZero.x >= 5.0f && fabsf(vZero.y + 1.0f) < 0.01f && fabsf(rf<float>(me, O_pc_speed) - 5.0f) < 0.01f,
+          "Even if S_SPEED==0, horizontal speed is not slowed (fallback >=1x) and vertical velocity & playerSpeed field untouched");
+
+    g_int[S_SPEED].store(200); g_fake_fx_vel = {5.0f, -1.0f, 0.0f};
+    h_PC_FixedUpdate(me, nullptr);
+    Vec3 v2x = fake_rb_getvel(rbM, nullptr);
+    CHECK(fabsf(v2x.x - 10.0f) < 0.01f && fabsf(v2x.y + 1.0f) < 0.01f && fabsf(rf<float>(me, O_pc_speed) - 5.0f) < 0.01f,
+          "Speed boost 200% scales horizontal velocity 2x in FixedUpdate while vertical velocity and playerSpeed field stay native");
+    g_on[F_SPEED].store(false); g_int[S_SPEED].store(150);
+
+    // F_SINK gravity bug regression test: turning sink ON disables gravity, turning OFF restores useGravity=true
+    g_on[F_SINK].store(true);
+    h_PC_FixedUpdate(me, nullptr);
+    bool gravOffInSink = (rf<uint8_t>(rbM, 0x900) == 0 && s_pc_grav_rb == rbM);
+    g_on[F_SINK].store(false);
+    h_PC_FixedUpdate(me, nullptr);
+    CHECK(gravOffInSink && rf<uint8_t>(rbM, 0x900) == 1 && s_pc_grav_rb == nullptr,
+          "Sink (F_SINK) gravity disabled during use and restored to true immediately when turned OFF (no permanent float/fly bug)");
+
+    // Cross-instance rb change restores old rb gravity
+    void* rbOld = alloc_mock(); wf<uint8_t>(rbOld, 0x900, 1);
+    g_on[F_FLY].store(true); h_PC_FixedUpdate(me, nullptr);
+    void* rbNew = alloc_mock(); wf<uint8_t>(rbNew, 0x900, 1);
+    // Track old rb explicitly via s_pc_grav_rb simulation
+    s_pc_grav_rb = rbOld; wf<uint8_t>(rbOld, 0x900, 0);
+    wf<void*>(me, O_pc_rigid, rbNew);
+    h_PC_FixedUpdate(me, nullptr);
+    CHECK(rf<uint8_t>(rbOld, 0x900) == 1 && s_pc_grav_rb == rbNew && rf<uint8_t>(rbNew, 0x900) == 0,
+          "When player gets new rigidbody instance during fly, old rigidbody gravity is restored and new one tracked");
+    g_on[F_FLY].store(false); h_PC_FixedUpdate(me, nullptr);
+    CHECK(rf<uint8_t>(rbNew, 0x900) == 1 && s_pc_grav_rb == nullptr, "Turning fly OFF restores tracked rigidbody gravity");
+
+    // Vehicle fly gravity restore when toggled off / exiting vehicle
+    void* savedPvField = rf<void*>(me, O_pc_pv);
+    void* pvV = alloc_mock(); void* vehV = alloc_mock(); void* vrbV = alloc_mock();
+    wf<void*>(me, O_pc_pv, pvV); wf<void*>(pvV, O_pv_cv, vehV);
+    wf<uint8_t>(vrbV, 0x900, 1); g_mock_veh_rb = vrbV;
+    void* (*savedGetRb)(void*, const void*) = (void*(*)(void*, const void*))M_veh_GetRb.ptr;
+    M_veh_GetRb.ptr = (void*)fake_veh_getrb_v;
+    g_mock_in_vehicle = true; g_on[F_VEHFLY].store(true);
+    h_PC_FixedUpdate(me, nullptr);
+    bool vehGravOff = (rf<uint8_t>(vrbV, 0x900) == 0 && s_veh_grav_rb == vrbV);
+    g_on[F_VEHFLY].store(false);
+    h_PC_FixedUpdate(me, nullptr);
+    CHECK(vehGravOff && rf<uint8_t>(vrbV, 0x900) == 1 && s_veh_grav_rb == nullptr,
+          "Vehicle fly (F_VEHFLY) restores vehicle Rigidbody gravity when toggled OFF (no floating vehicle after exit)");
+    g_mock_in_vehicle = false; M_veh_GetRb.ptr = (void*)savedGetRb; wf<void*>(me, O_pc_pv, savedPvField);
+
+    o_PC_FixedUpdate = savedOFx;
+    wf<void*>(me, O_pc_rigid, nullptr); // no rigidbody in subsequent non-physics tests unless set
+    wf<uint8_t>(me, O_pc_ready, 0);
 
 
 } catch (...) { printf("EXC caught in block 4\n"); }
@@ -688,20 +788,53 @@ try {
     std::string fb = g_sync_calls.empty() ? "" : g_sync_calls[0].second;
     CHECK(is_hex32(fb) && fb != "n/a" && fb != "null", "Invalid/empty custom deviceID falls back to 32-hex (never triggers server n/a/null branch)");
 
-    // Local online-ban ImHakar protection tests (all 4 configs, using mocked PlayerPrefs.DeleteKey)
-    s_mock_deleted_keys.clear();
-    MRef savedDel = M_pp_DeleteKey;
+    // Local online-ban ImHakar + ErrorTitle protection tests (all 4 configs, mocked PlayerPrefs)
+    s_mock_deleted_keys.clear(); s_mock_pp_strings.clear();
+    MRef savedDel = M_pp_DeleteKey, savedHas = M_pp_HasKey, savedGet = M_pp_GetString;
     M_pp_DeleteKey.ptr = (void*)&mock_pp_delete_key_fn;
+    M_pp_HasKey.ptr = (void*)&mock_pp_has_key_fn;
+    M_pp_GetString.ptr = (void*)&mock_pp_get_string_fn;
     clear_local_ban_prefs_only();
     CHECK(s_mock_deleted_keys.size() == 1 && s_mock_deleted_keys[0] == "ImHakar", "Local ban guard deletes PlayerPrefs[ImHakar]");
-    // SetString hook intercepts ImHakar and passes normal keys through
+
+    // Existing stale ErrorTitle containing banned is wiped so MenuControl.Start never enters ban branch / never wipes ipInput
+    s_mock_pp_strings["ImHakar"] = "2027/1/6";
+    s_mock_pp_strings["ErrorTitle"] = "You have been BANNED";
+    s_mock_pp_strings["ErrorReason"] = "banned";
+    s_mock_pp_strings["IpAddress"] = "1.2.3.4:7777";
+    bool wiped = clear_banned_error_title_if_present();
+    CHECK(wiped && s_mock_pp_strings.count("ErrorTitle") == 0 && s_mock_pp_strings.count("ErrorReason") == 0
+          && s_mock_pp_strings.count("ImHakar") == 0 && s_mock_pp_strings["IpAddress"] == "1.2.3.4:7777",
+          "clear_banned_error_title_if_present deletes banned ErrorTitle/ErrorReason/ImHakar while preserving IpAddress");
+    CHECK(!clear_banned_error_title_if_present(), "clear_banned_error_title_if_present is idempotent when keys already clean");
+
     o_PP_SetString = &mock_orig_pp_set_string;
     g_mock_pp_set_calls = 0; g_mock_pp_last_key.clear();
     h_PP_SetString(p_str_new("ImHakar"), p_str_new("2027/1/2"), nullptr);
-    CHECK(g_mock_pp_set_calls == 0 && !s_mock_deleted_keys.empty(), "SetString(ImHakar) is intercepted and never writes ban date");
+    CHECK(g_mock_pp_set_calls == 0 && s_mock_pp_strings.count("ImHakar") == 0, "SetString(ImHakar) is intercepted and never writes ban date");
+    h_PP_SetString(p_str_new("ErrorTitle"), p_str_new("Account Banned!"), nullptr);
+    CHECK(g_mock_pp_set_calls == 0 && s_mock_pp_strings.count("ErrorTitle") == 0,
+          "SetString(ErrorTitle) containing 'banned' (case-insensitive) is intercepted at root (prevents re-lock on scene reload)");
+    h_PP_SetString(p_str_new("ErrorTitle"), p_str_new("Disconnected"), nullptr);
+    CHECK(g_mock_pp_set_calls == 1 && s_mock_pp_strings["ErrorTitle"] == "Disconnected",
+          "Non-ban ErrorTitle (e.g. normal disconnect reason) still passes through for normal error display");
+    s_mock_pp_strings.erase("ErrorTitle");
     h_PP_SetString(p_str_new("Volume"), p_str_new("0.5"), nullptr);
-    CHECK(g_mock_pp_set_calls == 1 && g_mock_pp_last_key == "Volume", "SetString for normal keys passes through untouched");
-    o_PP_SetString = nullptr; M_pp_DeleteKey = savedDel;
+    CHECK(g_mock_pp_set_calls == 2 && g_mock_pp_last_key == "Volume", "SetString for normal keys passes through untouched");
+
+    // Online refresh button: JNI from Android UI thread ONLY enqueues 9006; never runs Unity API off main thread
+    while (pop_action()) {}
+    int cntBefore = s_online_refresh_req_count.load();
+    Java_com_gnsj_GnsjBridge_nativeOnlineRefresh(nullptr, nullptr);
+    CHECK(s_online_refresh_req_count.load() == cntBefore, "nativeOnlineRefresh from UI thread only pushes queue, does not touch Unity APIs on caller thread");
+    CHECK(pop_action() == 9006, "nativeOnlineRefresh enqueues action 9006 for Unity main-thread consumption");
+    request_online_refresh_main();
+    CHECK(s_online_refresh_req_count.load() == cntBefore + 1, "request_online_refresh_main executes main-thread refresh step and increments counter");
+    exec_button(B_ONLINE_REFRESH);
+    CHECK(s_online_refresh_req_count.load() == cntBefore + 2, "Menu button B_ONLINE_REFRESH dispatches to request_online_refresh_main");
+
+    o_PP_SetString = nullptr; M_pp_DeleteKey = savedDel; M_pp_HasKey = savedHas; M_pp_GetString = savedGet;
+    s_mock_pp_strings.clear();
 
     set_devid_config(0, "");
     g_mode = MODE_SCAV ? 2 : 1;

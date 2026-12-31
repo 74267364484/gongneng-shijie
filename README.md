@@ -1,3 +1,22 @@
+# v1.0.5（本次只发布两个汉化包：菜单汉化 `menu_zh` + 纯抹杀汉化 `scav_zh`）
+
+- GitHub Release：<https://github.com/74267364484/gongneng-shijie/releases/tag/v1.0.5>
+- 固定直连下载页：<https://a53a3e7cab05ad203.app.workbuddy.host/?sharecode=LNJ37JLGKS>
+- 版本：`versionName="0.7.6"`（联机版本匹配）/ `versionCode=105`，签名证书与 v1.0.4 相同，可直接覆盖安装。
+
+## 核心修复与新增
+1. **悬浮「解封 / 刷新联机」按钮（免进单机局）**：
+   - 菜单汉化：右上角小绿钮（菜单「地图与网络」内也有同名按钮）；清道夫汉化：左上按钮组底部绿钮。
+   - 原理：原版 `MenuControl.Update` 自带隐藏重置（`H` 键删 `ImHakar` 后调 `SceneManager.LoadScene(0)`）。仅恢复 `interactable` 不够，因为封禁分支还会禁用并清空 `ipInput` 并调 `ApplyIpAndPort` 改地址端口、改灰按钮长英文文本。
+   - 实现：UI 线程只入队动作（`9006` 或 `B_ONLINE_REFRESH`），Unity 主线程清 `ImHakar`/`ErrorTitle`/`ErrorReason` 并 `PlayerPrefs.Save()`（保留 `IpAddress`/`Username`），停掉活跃 `NetworkManager` 连接、恢复 `timeScale=1`，调精确重载解析的 `SceneManager.LoadScene(int 0)`；待新 `MenuControl.Start` 完成后自动调用原生 `onlinePanelButton.onClick.Invoke()` 并触发 `GetServers` 拉取列表。
+2. **源头封禁拦截**：`Start` 封禁分支前提是 `HasKey("ErrorTitle")` 且 `errorTitle` 小写含 `"banned"`（唯一写入方 `GameUtility.SetErrorScreen`）。`h_PP_SetString` 拦截含 `banned` 的 `ErrorTitle` 写入并删除相关键；每次 `Start` 前后清理并恢复 `onlinePanelButton`/`ipInput`，修复 `s_pending_online_btn_restore` 只生效一次的问题。
+3. **修「跑不动只能飞」**：
+   - 根因：菜单壳 `loadPrefInt` 在无 SP key 时返回 0 并调 `Changes` 把 native `g_int` 滑条默认值（如 `S_SPEED=150`）覆盖为 0，UI 却又显示 `min=150` → 开加速变 5% 龟速而飞天 16m/s 正常；`FOV` 滑条也被清成 0 压成 50 度。另有 `F_SINK` 钻地关了不恢复 `useGravity`、`F_VEHFLY` 关了不恢复载具重力的问题。
+   - 修复：`loadPrefInt`/`loadPrefString` 改为纯 SP 读取（不回写 `Changes`），启动补齐缺失 SP 默认项（不覆盖用户存档），native `Changes` 对 SeekBar 钳制 `[minV,maxV]`；去掉 `Movement` hook 改 `playerSpeed` 字段，改为在原生 `FixedUpdate` 后只缩放水平速度 `x/z`（不动 `v.y`）；按 `Rigidbody` 指针跟踪被关过 `useGravity` 的对象并在关开关/换实例/上下车时精确恢复。
+- 验证：四 native 库编译通过；qemu + 真 `libil2cpp.so` 测试菜单英文 77/77、菜单汉化 85/85、清道夫英文 71/71、清道夫汉化 79/79（全部 0 失败；清道夫保持 0 玩法 hook）。
+
+---
+
 # 功能世界 (Polyfield 0.7.6) — 功能世界 / 清道夫
 
 基于 **官方 Google Play Polyfield 0.7.6**（`com.MA.Polyfield`，Unity 2022.3.62f3 + IL2CPP，arm64-v8a）从零实现，不依赖任何 LITEAPKS 原版菜单库，Dobby 静态链接，菜单壳仅复用 9MOD Java 布局（`uk.lgl`）。

@@ -23,6 +23,7 @@ public class GnsjBridge {
     private static native void nativeOnSize(int w, int h);
     private static native int nativeFillEsp(float[] arr, String[] labels);
     private static native void nativeScavAction(int action);
+    private static native void nativeOnlineRefresh();
     private static native String nativeGetBtnTitle();
     private static native String nativeGetTargetLabel();
     private static native String nativeGetModeLabel();
@@ -114,6 +115,7 @@ public class GnsjBridge {
         private final RectF rAuto = new RectF();
         private final RectF rDevRnd = new RectF();
         private final RectF rDevCus = new RectF();
+        private final RectF rRefresh = new RectF();
         private final RectF rTmp = new RectF();
 
         public OverlayView(Context ctx, int m) {
@@ -165,6 +167,13 @@ public class GnsjBridge {
             rAuto.set(128 * dp, 139 * dp, 240 * dp, 167 * dp);
             rDevRnd.set(12 * dp, 173 * dp, 124 * dp, 201 * dp);
             rDevCus.set(128 * dp, 173 * dp, 240 * dp, 201 * dp);
+            if (mode == 2) {
+                rRefresh.set(12 * dp, 207 * dp, 240 * dp, 235 * dp);
+            } else {
+                float wPx = getWidth();
+                float right = (wPx > 0 ? wPx : 1080 * dp) - 12 * dp;
+                rRefresh.set(right - 120 * dp, 40 * dp, right, 68 * dp);
+            }
         }
 
         @Override
@@ -175,6 +184,18 @@ public class GnsjBridge {
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
+            updateRects();
+            float tx = e.getX(), ty = e.getY();
+            if (rRefresh.contains(tx, ty)) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    try {
+                        nativeOnlineRefresh();
+                        android.widget.Toast.makeText(getContext(), "正在解封并刷新联机，无需进单机…", android.widget.Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                    postInvalidate();
+                }
+                return true; // 吞掉按下及后续抬起/移动事件，避免穿透触发游戏按钮
+            }
             if (mode != 2) return false;
             if (e.getActionMasked() != MotionEvent.ACTION_DOWN) {
                 // 在按钮区域内的后续事件吞掉，避免触发游戏
@@ -358,6 +379,10 @@ public class GnsjBridge {
                     drawButton(c, rDevRnd, 0xD91E2630, 0xFF64B5F6, rl == null ? "" : rl, 10f);
                     String cl = nativeGetDevCusLabel();
                     drawButton(c, rDevCus, 0xD91E2630, 0xFFBA68C8, cl == null ? "" : cl, 10f);
+                    drawButton(c, rRefresh, 0xE6156C43, 0xFF80CBC4, "解封并刷新联机", 11.5f);
+                } else {
+                    updateRects();
+                    drawButton(c, rRefresh, 0xD6156C43, 0xFF80CBC4, "解封/刷新联机", 10.5f);
                 }
             } catch (Throwable ignored) {}
             postInvalidateDelayed(30);

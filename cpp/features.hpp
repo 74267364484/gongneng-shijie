@@ -51,6 +51,7 @@ enum FID {
     T_DEVID_STR = 5005,
     T_MAPDATA = 5003, T_SPAWNSTR = 5004,
     B_INJECTMAP = 3028, B_SPAWNOBJ = 3029, B_COVERING = 3030, B_DUMPPREFABS = 3031, B_SPAWNVEH = 3032,
+    B_ONLINE_REFRESH = 3033,
 };
 
 struct MenuRow {
@@ -177,6 +178,7 @@ static const MenuRow kMenu[] = {
 
     // ---- 地图与网络 ----
     { -1, 0, 5, 0,0,0, "", "", nullptr, nullptr },
+    { B_ONLINE_REFRESH, CT_BUTTON, 5, 0,0,0, "Unban and Refresh Online (No Local Match)", "解封并刷新联机(免进单机)", nullptr, nullptr },
     { F_ANTIKICK, CT_TOGGLE, 5, 1,0,0, "Anti-Kick & Rate Guard", "防踢与反检测保护", nullptr, nullptr },
     { F_DEVID_FAKE, CT_TOGGLE, 5, 0,0,0, "Fake Device ID (Network Report)", "伪造上报设备ID", nullptr, nullptr },
     { S_DEVID_MODE, CT_SPINNER, 5, 0,0,0, "Device ID Mode", "设备ID模式", "Random Each Match,Custom Fixed", nullptr },

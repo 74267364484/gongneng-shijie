@@ -25,6 +25,7 @@
 #include <mutex>
 #include <atomic>
 #include <algorithm>
+#include <cctype>
 
 #include "dobby.h"
 #include "features.hpp"
@@ -177,6 +178,11 @@ static void* (*p_cls_from_type)(void*);
 static void* (*p_array_new)(void*, int);
 static uint32_t (*p_gchandle_new)(void*, bool);
 static void* (*p_gchandle_get)(uint32_t);
+static void* (*p_cls_methods)(void*, void**);
+static void* (*p_m_param)(void*, unsigned int);
+static const char* (*p_m_getname)(const void*);
+static char* (*p_type_name)(const void*);
+static void (*p_il2_free)(void*);
 static uintptr_t g_il2_base = 0, g_il2_end = 0;
 
 static bool g_il2_syms_ok = false;
@@ -206,6 +212,11 @@ static void load_il2cpp_apis() {
     p_array_new = (void*(*)(void*, int))dlsym(h, "il2cpp_array_new");
     p_gchandle_new = (uint32_t(*)(void*, bool))dlsym(h, "il2cpp_gchandle_new");
     p_gchandle_get = (void*(*)(uint32_t))dlsym(h, "il2cpp_gchandle_get_target");
+    p_cls_methods = (void*(*)(void*, void**))dlsym(h, "il2cpp_class_get_methods");
+    p_m_param = (void*(*)(void*, unsigned int))dlsym(h, "il2cpp_method_get_param");
+    p_m_getname = (const char*(*)(const void*))dlsym(h, "il2cpp_method_get_name");
+    p_type_name = (char*(*)(const void*))dlsym(h, "il2cpp_type_get_name");
+    p_il2_free = (void(*)(void*))dlsym(h, "il2cpp_free");
 
     void* missing[] = {(void*)p_dom_get, (void*)p_dom_asms, (void*)p_asm_img, (void*)p_img_name, (void*)p_cls_from_name,
         (void*)p_fld_from_name, (void*)p_fld_off, (void*)p_fld_static_get, (void*)p_m_from_name, (void*)p_cls_parent,
@@ -280,6 +291,31 @@ static MRef RM(void* cls, const char* name, int argc) {
         if (g_il2_base && ((uintptr_t)r.ptr < g_il2_base || (uintptr_t)r.ptr >= g_il2_end)) {
             logf("WARN method %s ptr %p outside il2cpp range", name, r.ptr);
             r.ptr = nullptr; r.mi = nullptr;
+        }
+    }
+    return r;
+}
+// 精确解析 SceneManager.LoadScene(int sceneBuildIndex) 重载，避免 LoadScene(string) 混淆
+static MRef RM_loadscene_int(void* cls) {
+    MRef r;
+    if (!cls || !p_cls_methods || !p_m_getname || !p_m_param) return r;
+    void* it = nullptr; void* mi = nullptr;
+    while ((mi = p_cls_methods(cls, &it)) != nullptr) {
+        const char* mn = p_m_getname(mi);
+        if (!mn || strcmp(mn, "LoadScene") != 0) continue;
+        void* p0 = p_m_param(mi, 0);
+        if (!p0 || p_m_param(mi, 1) != nullptr) continue;
+        bool isInt = false;
+        if (p_type_name) {
+            char* tn = p_type_name(p0);
+            if (tn) {
+                isInt = (strcmp(tn, "System.Int32") == 0);
+                if (p_il2_free) p_il2_free(tn);
+            }
+        }
+        if (isInt || *(void**)mi == (void*)(g_il2_base + 0x25d18b8)) {
+            r.mi = mi; r.ptr = *(void**)mi;
+            return r;
         }
     }
     return r;
@@ -375,6 +411,7 @@ static int O_pc_health=-1, O_pc_hcCd=-1, O_pc_dead=-1, O_pc_deploy=-1, O_pc_resp
     O_pc_bfired=-1, O_pc_gthrown=-1, O_pc_rdone=-1, O_pc_krate=-1, O_pc_drate=-1, O_pc_erate=-1, O_pc_nrate=-1,
     O_pc_pw=-1, O_pc_tkw=-1, O_pc_netT=-1;
 static int O_pc_vkicked = -1, O_gm_gray = -1, O_gm_blur = -1, O_pc_ready = -1, O_mc_onlineBtn = -1;
+static int O_mc_ipInput = -1, O_mc_serverListLoading = -1, O_mc_serverListRefresh = -1;
 
 static int O_pcb_pc=-1, O_pcb_kick=-1, O_pcb_sway=-1, O_pcb_rs=-1, O_pcb_acc=-1, O_pcb_inv=-1;
 static int O_w_dmg=-1, O_w_rng=-1, O_w_spr=-1, O_w_mag=-1, O_w_aimfov=-1, O_w_oh=-1, O_w_ohb=-1,
@@ -408,6 +445,8 @@ static MRef M_veh_LocalShoot, M_veh_GetRb, M_veh_Repair, M_veh_GetSeats, M_veh_S
 static MRef M_pm_GetById, M_nm_GetById, M_psu_killlogics;
 static MRef M_res_findall, M_res_getbuiltin, M_font_dyn, M_text_setfont, M_text_getfont, M_text_gettext;
 static MRef M_gu_vecstr;
+static MRef M_pp_Save, M_time_setts, M_nm_getsingleton, M_nm_isonline, M_nm_stopclient, M_nm_stophost, M_sm_load0;
+static MRef M_btn_getonClick, M_ue_invoke, M_ui_getinteract, M_in_gettext, M_in_settext, M_pv_IsInVehicle;
 
 // 被 Dobby 挂钩的原函数跳板
 static void (*o_EventSystemUpdate)(void*, const void*) = nullptr;
@@ -415,7 +454,6 @@ static int (*o_il2cpp_init)(const char*) = nullptr;
 static void (*o_PC_Update)(void*, const void*) = nullptr;
 static void (*o_PC_LateUpdate)(void*, const void*) = nullptr;
 static void (*o_PC_FixedUpdate)(void*, const void*) = nullptr;
-static void (*o_PC_Movement)(void*, const void*) = nullptr;
 static bool (*o_PC_IsGrounded)(void*, const void*) = nullptr;
 static bool (*o_PC_SafeToDeploy)(void*, Vec3, const void*) = nullptr;
 static void (*o_PC_RpcRespawn)(void*, void*, uint32_t, const void*) = nullptr;
@@ -489,6 +527,21 @@ static Vec3 rb_get_vel(void* rb) {
 }
 static void rb_set_grav(void* rb, bool on) {
     if (valid_obj(rb) && M_rb_setgrav.ptr) ((void (*)(void*, bool, const void*))M_rb_setgrav.ptr)(rb, on, M_rb_setgrav.mi);
+}
+// 按具体刚体指针跟踪“被我们关过 useGravity 的对象”，保证任何开关关闭/换实例/进载具后都精确恢复重力
+static void* s_pc_grav_rb = nullptr;
+static void* s_veh_grav_rb = nullptr;
+static void restore_tracked_grav(void** slot) {
+    void* rb = *slot;
+    if (rb) {
+        *slot = nullptr;
+        if (valid_obj(rb)) rb_set_grav(rb, true);
+    }
+}
+static void maintain_gravity_ownership() {
+    bool pcNoGravMode = g_on[F_FLY].load() || g_on[F_WALLCLIP].load() || g_on[F_SINK].load() || g_on[F_LOWG].load();
+    if (!pcNoGravMode) restore_tracked_grav(&s_pc_grav_rb);
+    if (!g_on[F_VEHFLY].load()) restore_tracked_grav(&s_veh_grav_rb);
 }
 static uint32_t get_netid(void* nb) {
     if (!valid_obj(nb) || !M_nb_netid.ptr) return 0;
@@ -1081,7 +1134,7 @@ static WOrig& worig_for(void* w) {
 }
 
 // ---------------- 功能逻辑 tick（Unity 主线程执行） ----------------
-static bool g_prev_modelclip = false, g_prev_noclip = false, g_prev_fly = false, g_prev_lowg = false, g_prev_vehfly = false;
+static bool g_prev_modelclip = false, g_prev_noclip = false, g_prev_vehfly = false;
 static long long g_last_colliders_set = 0, g_last_modelclip = 0, g_last_masss = 0, g_last_exp = 0, g_last_gren = 0;
 static long long g_last_tankfire = 0, g_last_autoaimfire = 0, g_last_repair = 0, g_last_exppulse = 0;
 static int g_respawn_override_frames = 0;
@@ -1197,9 +1250,11 @@ static void pick_nearest_weapon() {
     if (best) ((void (*)(void*, void*, const void*))M_pcb_PickUp.ptr)(pcb, best, M_pcb_PickUp.mi);
 }
 
+static void request_online_refresh_main();
 static void exec_button(int id) {
     void* me = local_player();
     switch (id) {
+        case B_ONLINE_REFRESH: request_online_refresh_main(); break;
         case B_TPXYZ: {
             Vec3 p; bool ok = false; parse_xyz(get_gstr(T_TPXYZ).empty() ? "0,30,0" : get_gstr(T_TPXYZ), p, ok);
             if (ok) teleport_local(p);
@@ -1614,54 +1669,230 @@ static void h_CmdSyncPlayersData(void* self, void* nameStr, int clsIdx, void* de
     if (o_CmdSyncPlayersData) o_CmdSyncPlayersData(self, nameStr, clsIdx, outDev, m);
 }
 
-// 本地在线页封禁（PlayerPrefs["ImHakar"]）自动清除与在线按钮恢复（4 个版本默认启用）
+// ---------------- 本地在线封禁防护 + 一键解封刷新联机（所有版本默认启用，不属于游戏技能） ----------------
 static void (*o_PP_SetString)(void*, void*, const void*) = nullptr;
+static bool s_pending_online_btn_restore = true;
+static int s_mc_start_seq = 0;
+static std::atomic<int> s_online_refresh_req_count{0};
+
+static bool il2str_contains_ci(void* s, const char* needle) {
+    if (!valid_obj(s) || !needle) return false;
+    std::string v = u16_to_utf8(s, 512);
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c){ return (char)tolower(c); });
+    return v.find(needle) != std::string::npos;
+}
+
+static void pp_delete_key_str(const char* key) {
+    if (!M_pp_DeleteKey.ptr || !p_str_new || !key) return;
+    void* k = p_str_new(key);
+    if (k) ((void (*)(void*, const void*))M_pp_DeleteKey.ptr)(k, M_pp_DeleteKey.mi);
+}
+
 static void clear_local_ban_prefs_only() {
-    if (!M_pp_DeleteKey.ptr || !M_pp_GetString.ptr || !p_str_new) return;
-    void* k = p_str_new("ImHakar");
-    ((void (*)(void*, const void*))M_pp_DeleteKey.ptr)(k, M_pp_DeleteKey.mi);
+    pp_delete_key_str("ImHakar");
+}
+
+// MenuControl.Start 封禁分支的前提是 HasKey("ErrorTitle") 且 errorTitle 文本小写含 "banned"：
+// 清掉这个持久化源头后，Start 不会再写 ImHakar、不会禁用 onlinePanelButton/ipInput、也不会清空 IP 地址。
+static bool clear_banned_error_title_if_present() {
+    if (!M_pp_HasKey.ptr || !M_pp_GetString.ptr || !M_pp_DeleteKey.ptr || !p_str_new) return false;
+    void* kTitle = p_str_new("ErrorTitle");
+    if (!kTitle) return false;
+    bool has = ((bool (*)(void*, const void*))M_pp_HasKey.ptr)(kTitle, M_pp_HasKey.mi);
+    if (!has) return false;
+    void* vTitle = ((void* (*)(void*, const void*))M_pp_GetString.ptr)(kTitle, M_pp_GetString.mi);
+    if (il2str_contains_ci(vTitle, "banned")) {
+        pp_delete_key_str("ErrorTitle");
+        pp_delete_key_str("ErrorReason");
+        pp_delete_key_str("ImHakar");
+        logf("Cleared persisted PlayerPrefs[ErrorTitle] containing 'banned' (prevents 4-day lock & ipInput reset)");
+        return true;
+    }
+    return false;
 }
 
 static void h_PP_SetString(void* keyStr, void* valStr, const void* m) {
     std::string k = u16_to_utf8(keyStr, 64);
     if (k == "ImHakar") {
-        // 拦截写入本地封禁到期日，防止在线按钮被锁
         logf("Blocked local ban write PlayerPrefs[ImHakar]");
+        clear_local_ban_prefs_only();
+        return;
+    }
+    if (k == "ErrorTitle" && il2str_contains_ci(valStr, "banned")) {
+        // 源头拦截 GameUtility.SetErrorScreen 写入的 banned 标题，防止游戏退回主菜单触发本地 4 天封禁
+        logf("Blocked PlayerPrefs[ErrorTitle] write containing 'banned' (root local-ban trigger)");
+        pp_delete_key_str("ErrorTitle");
+        pp_delete_key_str("ErrorReason");
         clear_local_ban_prefs_only();
         return;
     }
     if (o_PP_SetString) o_PP_SetString(keyStr, valStr, m);
 }
 
-static bool s_pending_online_btn_restore = true; // 启动后首轮检查是否需要恢复在线按钮
-static void clear_local_ban_and_restore_online() {
-    clear_local_ban_prefs_only();
-    if (!s_pending_online_btn_restore) return;
-    // 尝试找到主菜单 MenuControl 实例并恢复 onlinePanelButton.set_interactable(true)
-    if (!M_res_findall.ptr || !c_mc_menucontrol || O_mc_onlineBtn < 0 || !M_ui_setinteract.ptr || !p_cls_type || !p_type_obj) return;
+static void restore_online_ui_for_mc(void* mcInst) {
+#ifndef TEST_HARNESS
+    if (!valid_obj(mcInst)) return;
+    if (O_mc_onlineBtn >= 0 && M_ui_setinteract.ptr) {
+        void* btn = rf<void*>(mcInst, O_mc_onlineBtn);
+        if (valid_obj(btn)) {
+            bool wasOff = false;
+            if (M_ui_getinteract.ptr) wasOff = !((bool (*)(void*, const void*))M_ui_getinteract.ptr)(btn, M_ui_getinteract.mi);
+            ((void (*)(void*, bool, const void*))M_ui_setinteract.ptr)(btn, true, M_ui_setinteract.mi);
+            if (wasOff) logf("Restored local onlinePanelButton interactable=true (local ban cleared)");
+        }
+    }
+    // 恢复封禁分支误关的 ipInput 可用状态；若文本被清空且本地存有 IpAddress 则一并还原显示
+    if (O_mc_ipInput >= 0) {
+        void* ipIn = rf<void*>(mcInst, O_mc_ipInput);
+        if (valid_obj(ipIn) && M_ui_setinteract.ptr) {
+            bool ipOff = M_ui_getinteract.ptr ? !((bool (*)(void*, const void*))M_ui_getinteract.ptr)(ipIn, M_ui_getinteract.mi) : true;
+            if (ipOff) {
+                ((void (*)(void*, bool, const void*))M_ui_setinteract.ptr)(ipIn, true, M_ui_setinteract.mi);
+                logf("Restored ipInput interactable=true");
+            }
+            if (M_in_gettext.ptr && M_in_settext.ptr && M_pp_GetString.ptr && p_str_new) {
+                void* curT = ((void* (*)(void*, const void*))M_in_gettext.ptr)(ipIn, M_in_gettext.mi);
+                if (u16_to_utf8(curT, 128).empty()) {
+                    void* kIp = p_str_new("IpAddress");
+                    void* savedIp = kIp ? ((void* (*)(void*, const void*))M_pp_GetString.ptr)(kIp, M_pp_GetString.mi) : nullptr;
+                    if (valid_obj(savedIp) && *(int*)((char*)savedIp + 0x10) > 0) {
+                        ((void (*)(void*, void*, const void*))M_in_settext.ptr)(ipIn, savedIp, M_in_settext.mi);
+                        logf("Restored empty ipInput text from PlayerPrefs[IpAddress]");
+                    }
+                }
+            }
+        }
+    }
+#else
+    (void)mcInst;
+#endif
+}
+
+#ifndef TEST_HARNESS
+static void* find_menucontrol_instance() {
+    if (!M_res_findall.ptr || !c_mc_menucontrol || !p_cls_type || !p_type_obj) return nullptr;
     void* ty = (void*)p_cls_type(c_mc_menucontrol);
     void* tyObj = ty ? p_type_obj(ty) : nullptr;
-    if (!tyObj) return;
+    if (!tyObj) return nullptr;
     void* arr = ((void* (*)(void*, const void*))M_res_findall.ptr)(tyObj, M_res_findall.mi);
-    if (!arr) return;
-    // IL2CppArray: length @ +0x18, elements @ +0x20
+    if (!arr) return nullptr;
     int len = *(int*)((char*)arr + 0x18);
-    if (len <= 0) return; // 不在主菜单场景，下次再试
+    if (len <= 0) return nullptr;
     void* mcInst = *(void**)((char*)arr + 0x20);
-    if (!mcInst) return;
-    void* btn = rf<void*>(mcInst, O_mc_onlineBtn);
-    if (valid_obj(btn)) {
-        ((void (*)(void*, bool, const void*))M_ui_setinteract.ptr)(btn, true, M_ui_setinteract.mi);
-        logf("Restored local onlinePanelButton interactable=true (local ban cleared)");
+    return valid_obj(mcInst) ? mcInst : nullptr;
+}
+#endif
+
+static void clear_local_ban_and_restore_online() {
+    // 清掉已有 banned ErrorTitle（老存档升级用户装上即生效）
+    bool clearedTitle = clear_banned_error_title_if_present();
+    // 只在确有 ImHakar 或刚重载主菜单时写 DeleteKey，避免每 2 秒无意义触发 SharedPreferences 磁盘 apply
+    bool hasIm = false;
+    if (M_pp_HasKey.ptr && p_str_new) {
+        void* k = p_str_new("ImHakar");
+        if (k) hasIm = ((bool (*)(void*, const void*))M_pp_HasKey.ptr)(k, M_pp_HasKey.mi);
+    } else {
+        hasIm = true;
     }
+    if (hasIm || s_pending_online_btn_restore || clearedTitle) clear_local_ban_prefs_only();
+    if (!s_pending_online_btn_restore && !clearedTitle) return;
+#ifndef TEST_HARNESS
+    void* mcInst = find_menucontrol_instance();
+    if (!mcInst) return; // 不在主菜单场景，下次再试
+    restore_online_ui_for_mc(mcInst);
     s_pending_online_btn_restore = false;
+#endif
 }
 
 static void (*o_MC_Start)(void*, const void*) = nullptr;
 static void h_MC_Start(void* self, const void* m) {
-    // MenuControl.Start 之前先清掉本地封禁键，让原生 Start 不会进入封禁分支禁用在线按钮
+    // 每次主菜单 Start 前清干净封禁键与 banned ErrorTitle，确保原生 Start 不进封禁分支
     clear_local_ban_prefs_only();
+    clear_banned_error_title_if_present();
     if (o_MC_Start) o_MC_Start(self, m);
+    s_mc_start_seq++;
+    s_pending_online_btn_restore = true;
+    restore_online_ui_for_mc(self);
+}
+
+// ---------------- 一键“解封并刷新联机”（替代“开一局本地再退出刷新状态”） ----------------
+static bool s_post_refresh_pending = false;
+static long long s_post_refresh_deadline = 0, s_post_refresh_not_before = 0;
+static int s_post_refresh_seq0 = 0;
+
+// 必须在 Unity 主线程调用（由 EventSystem.Update 消费动作队列后调用）
+static void request_online_refresh_main() {
+    s_online_refresh_req_count.fetch_add(1, std::memory_order_relaxed);
+    logf("Online refresh requested on Unity main thread");
+#ifndef TEST_HARNESS
+    // 1. 删除本地封禁与持久化错误键（保留 IpAddress 和 Username）并立即落盘
+    pp_delete_key_str("ImHakar");
+    pp_delete_key_str("ErrorTitle");
+    pp_delete_key_str("ErrorReason");
+    if (M_pp_Save.ptr) ((void (*)(const void*))M_pp_Save.ptr)(M_pp_Save.mi);
+
+    // 2. 停止残留网络 Client/Host（解决 CONNECTING... 卡住或半连接状态）
+    if (M_nm_getsingleton.ptr && M_nm_stopclient.ptr && M_nm_stophost.ptr) {
+        void* nm = ((void* (*)(const void*))M_nm_getsingleton.ptr)(M_nm_getsingleton.mi);
+        if (valid_obj(nm)) {
+            bool active = M_nm_isonline.ptr ? ((bool (*)(void*, const void*))M_nm_isonline.ptr)(nm, M_nm_isonline.mi) : true;
+            if (active) {
+                ((void (*)(void*, const void*))M_nm_stopclient.ptr)(nm, M_nm_stopclient.mi);
+                ((void (*)(void*, const void*))M_nm_stophost.ptr)(nm, M_nm_stophost.mi);
+                logf("Online refresh: stopped active NetworkManager client/host");
+            }
+        }
+    }
+
+    // 3. 恢复 timeScale = 1，避免暂停状态残留
+    if (M_time_setts.ptr) ((void (*)(float, const void*))M_time_setts.ptr)(1.0f, M_time_setts.mi);
+
+    // 4. 官方 H 键解封同款机制：SceneManager.LoadScene(0) 重载主菜单场景（Start 会重新解析 IpAddress 并重建按钮样式）
+    s_post_refresh_seq0 = s_mc_start_seq;
+    s_post_refresh_not_before = now_ms() + 800;
+    s_post_refresh_deadline = now_ms() + 6000;
+    if (M_sm_load0.ptr) {
+        s_post_refresh_pending = true;
+        ((void (*)(int, const void*))M_sm_load0.ptr)(0, M_sm_load0.mi);
+        logf("Online refresh: invoked SceneManager.LoadScene(0)");
+    } else {
+        s_post_refresh_pending = false;
+        logf("WARN Online refresh: SceneManager.LoadScene(int) unresolved");
+    }
+#endif
+}
+
+static void tick_post_online_refresh() {
+#ifndef TEST_HARNESS
+    if (!s_post_refresh_pending) return;
+    long long t = now_ms();
+    bool expired = (t >= s_post_refresh_deadline);
+    if (t < s_post_refresh_not_before && !expired) return;
+    void* mc = find_menucontrol_instance();
+    bool freshMc = (mc && s_mc_start_seq > s_post_refresh_seq0); // 确认新场景的 MenuControl.Start 已跑完
+    if ((freshMc && t >= s_post_refresh_not_before) || expired) {
+        if (valid_obj(mc)) {
+            clear_local_ban_prefs_only();
+            restore_online_ui_for_mc(mc);
+            // 自动点击原生“在线”按钮（调用它自己的 onClick 持久监听，与手点行为完全一致）
+            void* btn = (O_mc_onlineBtn >= 0) ? rf<void*>(mc, O_mc_onlineBtn) : nullptr;
+            if (valid_obj(btn) && M_btn_getonClick.ptr && M_ue_invoke.ptr) {
+                void* ue = ((void* (*)(void*, const void*))M_btn_getonClick.ptr)(btn, M_btn_getonClick.mi);
+                if (valid_obj(ue)) {
+                    ((void (*)(void*, const void*))M_ue_invoke.ptr)(ue, M_ue_invoke.mi);
+                    logf("Online refresh: invoked native onlinePanelButton onClick after scene reload");
+                }
+            }
+            // 若服务器列表未在请求中，将刷新计时器置负，让 MenuControl.Update 立即触发 GetServers
+            if (O_mc_serverListLoading >= 0 && O_mc_serverListRefresh >= 0 && rf<uint8_t>(mc, O_mc_serverListLoading) == 0) {
+                wf<float>(mc, O_mc_serverListRefresh, -1.0f);
+            }
+        } else {
+            logf("WARN Online refresh: post-reload MenuControl not found at timeout");
+        }
+        s_post_refresh_pending = false;
+    }
+#endif
 }
 
 // ---------------- Hooks ----------------// ---------------- Hooks ----------------
@@ -1698,6 +1929,7 @@ static void h_PC_Update(void* self, const void* m) {
     if (!g_core_ready.load()) return;
     void* me = local_player();
     if (!me || self != me) return;
+    maintain_gravity_ownership(); // 即使不在 FixedUpdate 中，也在 Update 保证关掉的飞行/钻地开关立即恢复重力
 
     // 无敌不再硬写 health / dead / hcCd：由 h_CKL 拦截子弹与爆炸伤害实现，保留原生 drown/意外致死重生能力
 
@@ -1732,7 +1964,7 @@ static void h_PC_Update(void* self, const void* m) {
             if (nowT - s_void_since >= 500 && nowT - s_last_rescue_ms >= 4000) {
                 Vec3 tp = s_safe_ground_pos; tp.y += 2.0f;
                 g_respawn_override_frames = 0;
-                g_prev_fly = false;
+                restore_tracked_grav(&s_pc_grav_rb);
                 void* rb2 = rf<void*>(self, O_pc_rigid);
                 if (valid_obj(rb2)) rb_set_grav(rb2, true);
                 teleport_local(tp);
@@ -1901,110 +2133,121 @@ static void h_PC_LateUpdate(void* self, const void* m) {
     }
 }
 
+static bool local_in_vehicle(void* pc) {
+    if (!valid_obj(pc) || O_pc_pv < 0 || !M_pv_IsInVehicle.ptr) return false;
+    void* pv = rf<void*>(pc, O_pc_pv);
+    if (!valid_obj(pv)) return false;
+    return ((bool (*)(void*, const void*))M_pv_IsInVehicle.ptr)(pv, M_pv_IsInVehicle.mi);
+}
+static float move_horiz_mult() {
+    float mult = 1.0f;
+    if (g_on[F_SPEED].load()) {
+        mult = (float)g_int[S_SPEED].load() / 100.0f;
+        if (mult < 1.0f) mult = 1.5f; // 即使异常拿到 0 也保底 1.5 倍，绝不低于正常跑速
+        if (mult > 10.0f) mult = 10.0f;
+    } else if (g_on[F_SLOW].load()) {
+        mult = 0.45f;
+    }
+    return mult;
+}
+
 static void h_PC_FixedUpdate(void* self, const void* m) {
     if (!o_PC_FixedUpdate) return;
     o_PC_FixedUpdate(self, m);
     if (!g_core_ready.load()) return;
+
+    // 先恢复已不再需要的无重力刚体（修复钻地 F_SINK 只设 false 不恢复导致“只能飘着不能跑”的 bug）
+    maintain_gravity_ownership();
+
     void* me = local_player();
     if (!me || self != me) return;
 
     void* rb = rf<void*>(self, O_pc_rigid);
-    if (!valid_obj(rb)) return;
+    bool inVeh = local_in_vehicle(self);
 
-    float inX = rf<float>(self, O_pc_inX), inY = rf<float>(self, O_pc_inY);
+    // 载具飞车：开启期间跟踪载具刚体，关闭/换车/下车立即恢复其 useGravity=true
+    if (inVeh && g_on[F_VEHFLY].load()) {
+        void* pv = rf<void*>(self, O_pc_pv);
+        void* veh = valid_obj(pv) ? rf<void*>(pv, O_pv_cv) : nullptr;
+        void* vrb = (valid_obj(veh) && M_veh_GetRb.ptr) ? ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi) : nullptr;
+        if (valid_obj(vrb)) {
+            if (s_veh_grav_rb && s_veh_grav_rb != vrb) restore_tracked_grav(&s_veh_grav_rb);
+            rb_set_grav(vrb, false);
+            s_veh_grav_rb = vrb;
+            Vec3 vv = {0,0,0};
+            float vinX = rf<float>(self, O_pc_inX), vinY = rf<float>(self, O_pc_inY);
+            void* cam = local_cam();
+            if (cam && (fabsf(vinX) + fabsf(vinY) > 0.05f) && M_tr_fwd.ptr && M_tr_right.ptr) {
+                void* tr = get_transform(cam);
+                Vec3 cf = tr ? ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi) : Vec3{0,0,1};
+                Vec3 cr = tr ? ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(tr, M_tr_right.mi) : Vec3{1,0,0};
+                vv = cf * (vinY * 20.0f) + cr * (vinX * 14.0f);
+            }
+            rb_set_vel(vrb, vv);
+        }
+    } else {
+        restore_tracked_grav(&s_veh_grav_rb);
+    }
+
+    // 在车上时不改玩家身体刚体的重力与水平速度（原生 FixedUpdate 在车上同样跳过 body velocity）
+    if (inVeh) {
+        restore_tracked_grav(&s_pc_grav_rb);
+        return;
+    }
+    if (!valid_obj(rb)) {
+        restore_tracked_grav(&s_pc_grav_rb);
+        return;
+    }
+    if (s_pc_grav_rb && s_pc_grav_rb != rb) restore_tracked_grav(&s_pc_grav_rb); // 旧实例刚体立即恢复重力
+
+    bool readyOk = (O_pc_ready < 0) || (rf<uint8_t>(self, O_pc_ready) != 0);
+    bool aliveOk = (O_pc_dead < 0) || (rf<uint8_t>(self, O_pc_dead) == 0);
     bool noclip = g_on[F_WALLCLIP].load();
     bool fly = g_on[F_FLY].load() || noclip;
     bool sink = g_on[F_SINK].load();
     bool lowg = g_on[F_LOWG].load();
+    float inX = rf<float>(self, O_pc_inX), inY = rf<float>(self, O_pc_inY);
 
-    if (fly || sink) {
+    if (readyOk && aliveOk && (fly || sink)) {
         rb_set_grav(rb, false);
+        s_pc_grav_rb = rb; // 无论 fly 还是 sink 都记录刚体，关开关后 100% 恢复重力
         Vec3 moveDir = {0,0,0};
         void* cam = local_cam();
-        if (cam && M_tr_fwd.ptr) {
+        if (cam && M_tr_fwd.ptr && M_tr_right.ptr) {
             void* tr = get_transform(cam);
             Vec3 cf = tr ? ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi) : Vec3{0,0,1};
-            Vec3 cr = tr && M_tr_right.ptr ? ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(tr, M_tr_right.mi) : Vec3{1,0,0};
+            Vec3 cr = tr ? ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(tr, M_tr_right.mi) : Vec3{1,0,0};
             float spd = fly ? 16.0f : 6.0f;
             moveDir = cf * (inY * spd) + cr * (inX * spd);
-            if (sink) moveDir.y -= 4.0f; // 钻地模式持续下潜
+            if (sink) moveDir.y -= 4.0f;
         }
         rb_set_vel(rb, moveDir);
-        g_prev_fly = fly;
-        g_prev_lowg = false;
         return;
     }
-    if (g_prev_fly) {
-        rb_set_grav(rb, true);
-        rb_set_vel(rb, rb_get_vel(rb)); // 退出飞行时清零残余悬停速度
-        g_prev_fly = false;
-    }
-    if (lowg) {
-        // 低重力：取消原生重力，用更小的人工加速度替代
+
+    if (readyOk && aliveOk && lowg) {
         rb_set_grav(rb, false);
+        s_pc_grav_rb = rb;
         Vec3 v = rb_get_vel(rb);
         v.y -= 0.05f;
         if (v.y < -8.0f) v.y = -8.0f;
+        float mult = move_horiz_mult();
+        if (mult != 1.0f) { v.x *= mult; v.z *= mult; }
         rb_set_vel(rb, v);
-        g_prev_lowg = true;
-        // 滑步：移动时给予水平加速
-        if (g_on[F_SLIDE].load() && (fabsf(inX) + fabsf(inY) > 0.1f)) {
-            Vec3 v2 = v;
-            if (v.x*v.x + v.z*v.z < 625.0f) { v2.x *= 1.12f; v2.z *= 1.12f; rb_set_vel(rb, v2); }
-        }
         return;
     }
-    if (g_prev_lowg) { rb_set_grav(rb, true); g_prev_lowg = false; }
 
-    // 普通重力下滑步
-    if (g_on[F_SLIDE].load() && (fabsf(inX) + fabsf(inY) > 0.1f)) {
-        Vec3 v = rb_get_vel(rb);
-        if (v.x*v.x + v.z*v.z < 400.0f) { v.x *= 1.1f; v.z *= 1.1f; rb_set_vel(rb, v); }
-    }
-
-    // 载具飞车
-    if (g_on[F_VEHFLY].load()) {
-        void* pv = rf<void*>(self, O_pc_pv);
-        void* veh = valid_obj(pv) ? rf<void*>(pv, O_pv_cv) : nullptr;
-        if (valid_obj(veh) && M_veh_GetRb.ptr) {
-            void* vrb = ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi);
-            if (valid_obj(vrb)) {
-                rb_set_grav(vrb, false);
-                Vec3 vv = {0,0,0};
-                void* cam = local_cam();
-                if (cam && (fabsf(inX) + fabsf(inY) > 0.05f)) {
-                    Vec3 cf = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(get_transform(cam), M_tr_fwd.mi);
-                    Vec3 cr = ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(get_transform(cam), M_tr_right.mi);
-                    vv = cf * (inY * 20.0f) + cr * (inX * 14.0f);
-                } else {
-                    vv = {0, 0, 0};
-                }
-                rb_set_vel(vrb, vv);
-            }
+    // 普通地面：确保重力恢复；仅缩放水平速度 x/z，竖直速度 v.y 完全交给原生（不碰 playerSpeed 字段，不干扰跳跃和下落）
+    restore_tracked_grav(&s_pc_grav_rb);
+    if (readyOk && aliveOk && (g_on[F_SPEED].load() || g_on[F_SLOW].load() || g_on[F_SLIDE].load())) {
+        float mult = move_horiz_mult();
+        if (g_on[F_SLIDE].load() && (fabsf(inX) + fabsf(inY) > 0.1f)) mult *= 1.15f;
+        if (mult != 1.0f && M_rb_getvel.ptr && M_rb_setvel.ptr) {
+            Vec3 v = rb_get_vel(rb);
+            v.x *= mult; v.z *= mult;
+            rb_set_vel(rb, v);
         }
     }
-}
-
-static void h_PC_Movement(void* self, const void* m) {
-    if (!o_PC_Movement) return;
-    bool mod = false;
-    float* sp = nullptr; float old = 0;
-    void* me = local_player();
-    if (g_core_ready.load() && me && self == me) {
-        bool spdOn = g_on[F_SPEED].load(), slowOn = g_on[F_SLOW].load();
-        if (spdOn || slowOn) {
-            sp = (float*)((char*)self + O_pc_speed);
-            if (O_pc_speed >= 0) {
-                old = *sp;
-                float mult = spdOn ? (g_int[S_SPEED].load() / 100.0f) : 0.45f;
-                if (mult < 0.05f) mult = 0.05f;
-                *sp = old * mult;
-                mod = true;
-            }
-        }
-    }
-    o_PC_Movement(self, m);
-    if (mod && sp) *sp = old;
 }
 
 static bool h_PC_IsGrounded(void* self, const void* m) {
@@ -2663,10 +2906,29 @@ static void do_main_init(void* anyPlayer) {
     M_pp_DeleteKey = RM(c_pp, "DeleteKey", 1);
     M_pp_HasKey = RM(c_pp, "HasKey", 1);
     M_pp_GetString = RM(c_pp, "GetString", 1);
+    M_pp_Save = RM(c_pp, "Save", 0);
+    M_time_setts = RM(find_class("UnityEngine", "Time"), "set_timeScale", 1);
+    void* c_nmgr = find_class("Mirror", "NetworkManager");
+    M_nm_getsingleton = RM(c_nmgr, "get_singleton", 0);
+    M_nm_isonline = RM(c_nmgr, "get_isNetworkActive", 0);
+    M_nm_stopclient = RM(c_nmgr, "StopClient", 0);
+    M_nm_stophost = RM(c_nmgr, "StopHost", 0);
+    M_sm_load0 = RM_loadscene_int(find_class("UnityEngine.SceneManagement", "SceneManager"));
+    void* c_btnui = find_class("UnityEngine.UI", "Button");
+    void* c_inui = find_class("UnityEngine.UI", "InputField");
+    M_btn_getonClick = RM(c_btnui, "get_onClick", 0);
+    M_ue_invoke = RM(find_class("UnityEngine.Events", "UnityEvent"), "Invoke", 0);
+    M_in_gettext = RM(c_inui, "get_text", 0);
+    M_in_settext = RM(c_inui, "set_text", 1);
+    M_pv_IsInVehicle = RM(c_pv, "IsInVehicle", 0);
     c_sel_ui = find_class("UnityEngine.UI", "Selectable");
     M_ui_setinteract = RM(c_sel_ui, "set_interactable", 1);
+    M_ui_getinteract = RM(c_sel_ui, "get_interactable", 0);
     O_pc_ready = FO(c_pc, "ready");
     O_mc_onlineBtn = FO(c_mc_menucontrol, "onlinePanelButton");
+    O_mc_ipInput = FO(c_mc_menucontrol, "ipInput");
+    O_mc_serverListLoading = FO(c_mc_menucontrol, "serverListLoading");
+    O_mc_serverListRefresh = FO(c_mc_menucontrol, "serverListRefresh");
 
     g_stage = 11;
 #if !MODE_SCAV
@@ -2674,7 +2936,7 @@ static void do_main_init(void* anyPlayer) {
     HOOKM(c_pc, "Update", 0, h_PC_Update, o_PC_Update);
     HOOKM(c_pc, "LateUpdate", 0, h_PC_LateUpdate, o_PC_LateUpdate);
     HOOKM(c_pc, "FixedUpdate", 0, h_PC_FixedUpdate, o_PC_FixedUpdate);
-    HOOKM(c_pc, "Movement", 0, h_PC_Movement, o_PC_Movement);
+    // 不再 hook Movement 篡改 playerSpeed（playerSpeed 也被原生 FixedUpdate 用作竖直速度上限，改动有副作用）
     HOOKM(c_pc, "IsGrounded", 0, h_PC_IsGrounded, o_PC_IsGrounded);
     HOOKM(c_pc, "SafeToDeploy", 1, h_PC_SafeToDeploy, o_PC_SafeToDeploy);
     HOOKM(c_pc, "UserCode_RpcRespawn__String__UInt32", 2, h_PC_RpcRespawn, o_PC_RpcRespawn);
@@ -2743,6 +3005,10 @@ static void h_EventSystemUpdate(void* self, const void* m) {
     for (int guard = 0; guard < 32; guard++) {
         int a = pop_action();
         if (!a) break;
+        if (a == 9006) {
+            request_online_refresh_main(); // 悬浮“解封/刷新联机”按钮 -> 已在 Unity 主线程执行
+            continue;
+        }
         if (a >= 9001 && a <= 9004) {
             int sub = a - 9000;
             if (sub == 1) { g_last_scav_fire = now_ms(); scav_fire_once(); }
@@ -2799,6 +3065,7 @@ static void h_EventSystemUpdate(void* self, const void* m) {
         s_last_ban_clean = t;
         clear_local_ban_and_restore_online();
     }
+    tick_post_online_refresh();
 
     if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 220) {
         g_last_scav_fire = t; scav_fire_once();
@@ -2887,6 +3154,14 @@ extern "C" void JNICALL Java_uk_lgl_Preferences_Changes(
     if (id >= 1000 && id < 2000) {
         g_on[id].store(bval == JNI_TRUE);
     } else if (id >= 2000 && id < 3000) {
+        // 钳制到菜单 SeekBar 的 [minV, maxV]，绝不允许被滑条初始化返回值 0 覆盖成 0
+        for (int i = 0; i < kMenuCount; i++) {
+            if (kMenu[i].id == (int)id && kMenu[i].type == CT_SEEK) {
+                if (ival < kMenu[i].minV) ival = kMenu[i].minV;
+                if (ival > kMenu[i].maxV) ival = kMenu[i].maxV;
+                break;
+            }
+        }
         g_int[id].store(ival);
     } else if (id >= 3000 && id < 4000) {
         push_action(id);
@@ -2984,6 +3259,10 @@ extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeFillEsp(JNIEnv*
 }
 extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeScavAction(JNIEnv*, jclass, jint action) {
     push_action(9000 + (int)action);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnlineRefresh(JNIEnv*, jclass) {
+    // 任意线程调用安全：只压动作队列，由 Unity 主线程 EventSystem.Update 消费执行
+    push_action(9006);
 }
 extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBtnTitle(JNIEnv* env, jclass) {
     const char* t = MENU_ZH ? "抹杀" : "SCAV KILL";
@@ -3205,36 +3484,65 @@ static void restore_saved_prefs(JNIEnv* env) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         env->DeleteLocalRef(key);
     }
-    // 一次性迁移标记：仅升级到本版首次运行时清理旧版本默认开启写入的移动类开关；之后用户手动开启的选择正常记忆保留
+    // 默认值写入 SharedPreferences（仅补缺，绝不覆盖用户已保存的选择）：
+    // 防止菜单壳 loadPrefInt 在无 key 时读到 0 而界面又显示 min 的不一致，同时保证 InputText 显示默认字符串
     jclass edCls = env->FindClass("android/content/SharedPreferences$Editor");
     jmethodID mEdit = spCls ? env->GetMethodID(spCls, "edit", "()Landroid/content/SharedPreferences$Editor;") : nullptr;
     jobject ed = (mEdit && !env->ExceptionCheck()) ? env->CallObjectMethod(sp, mEdit) : nullptr;
-    if (ed && edCls) {
+    int seeded = 0;
+    if (ed && edCls && mContains) {
         jmethodID mPutB = env->GetMethodID(edCls, "putBoolean", "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;");
+        jmethodID mPutI = env->GetMethodID(edCls, "putInt", "(Ljava/lang/String;I)Landroid/content/SharedPreferences$Editor;");
+        jmethodID mPutS = env->GetMethodID(edCls, "putString", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;");
         jmethodID mApply = env->GetMethodID(edCls, "apply", "()V");
-        jstring migKey = env->NewStringUTF("gnsj_mig_v104_done");
-        jboolean migDone = mPutB ? env->CallBooleanMethod(sp, mContains, migKey) : JNI_FALSE;
-        if (migDone != JNI_TRUE && mPutB && mApply) {
-            const int migOff[] = {F_SPEED, F_SLIDE, F_INFJUMP, F_WALLCLIP, F_MODELCLIP, F_FLY, F_LOWG, F_VEHFLY, F_AIRRES, F_SKIPDEPLOY, F_SINK, F_CUSTRES};
-            for (int mid : migOff) {
-                g_on[mid].store(false);
-                char kb2[32]; snprintf(kb2, sizeof(kb2), "%d", mid);
-                jstring kk = env->NewStringUTF(kb2);
-                env->CallObjectMethod(ed, mPutB, kk, (jboolean)JNI_FALSE);
+        if (!mPutB || !mPutI || !mPutS || !mApply) { if (env->ExceptionCheck()) env->ExceptionClear(); }
+        else {
+            for (int i = 0; i < kMenuCount; i++) {
+                const MenuRow& r = kMenu[i];
+                if (r.id < 0) continue;
+                char kb3[32]; snprintf(kb3, sizeof(kb3), "%d", r.id);
+                jstring kk = env->NewStringUTF(kb3);
+                jboolean has = env->CallBooleanMethod(sp, mContains, kk);
+                if (has != JNI_TRUE && !env->ExceptionCheck()) {
+                    if (r.type == CT_TOGGLE) env->CallObjectMethod(ed, mPutB, kk, (jboolean)(r.defB != 0));
+                    else if (r.type == CT_SEEK) env->CallObjectMethod(ed, mPutI, kk, (jint)r.minV);
+                    else if (r.type == CT_SPINNER) env->CallObjectMethod(ed, mPutI, kk, (jint)0);
+                    else if (r.type == CT_INPUT) {
+                        jstring defS = env->NewStringUTF(r.defStr ? r.defStr : "");
+                        env->CallObjectMethod(ed, mPutS, kk, defS);
+                        env->DeleteLocalRef(defS);
+                    } else { env->DeleteLocalRef(kk); continue; }
+                    seeded++;
+                }
+                if (env->ExceptionCheck()) env->ExceptionClear();
                 env->DeleteLocalRef(kk);
             }
-            env->CallObjectMethod(ed, mPutB, migKey, (jboolean)JNI_TRUE);
+            // 一次性迁移标记：仅 v1.0.3 及更早版本升级首次运行时清理旧默认开启的移动开关；v1.0.4+ 用户选择不动
+            jstring migKey = env->NewStringUTF("gnsj_mig_v104_done");
+            jboolean migDone = env->CallBooleanMethod(sp, mContains, migKey);
+            if (migDone != JNI_TRUE) {
+                const int migOff[] = {F_SPEED, F_SLIDE, F_INFJUMP, F_WALLCLIP, F_MODELCLIP, F_FLY, F_LOWG, F_VEHFLY, F_AIRRES, F_SKIPDEPLOY, F_SINK, F_CUSTRES};
+                for (int mid : migOff) {
+                    g_on[mid].store(false);
+                    char kb2[32]; snprintf(kb2, sizeof(kb2), "%d", mid);
+                    jstring kk2 = env->NewStringUTF(kb2);
+                    env->CallObjectMethod(ed, mPutB, kk2, (jboolean)JNI_FALSE);
+                    env->DeleteLocalRef(kk2);
+                }
+                env->CallObjectMethod(ed, mPutB, migKey, (jboolean)JNI_TRUE);
+                logf("First-run migration: reset legacy default-ON movement toggles OFF in SharedPreferences (future user choices persist)");
+            }
             env->CallVoidMethod(ed, mApply);
-            logf("First-run migration: reset legacy default-ON movement toggles OFF in SharedPreferences (future user choices persist)");
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->DeleteLocalRef(migKey);
         }
-        env->DeleteLocalRef(migKey);
         env->DeleteLocalRef(ed);
         env->DeleteLocalRef(edCls);
         if (env->ExceptionCheck()) env->ExceptionClear();
     } else {
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
-    logf("restore_saved_prefs: restored %d saved user preferences from SharedPreferences", restored);
+    logf("restore_saved_prefs: restored %d saved user preferences, seeded %d missing defaults into SharedPreferences", restored, seeded);
     env->DeleteLocalRef(spCls); env->DeleteLocalRef(sp); env->DeleteLocalRef(ctxCls); env->DeleteLocalRef(ctx);
 }
 #endif
