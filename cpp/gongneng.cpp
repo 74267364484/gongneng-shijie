@@ -43,6 +43,7 @@
 
 // ---------------- 基础日志（文件 + logcat） ----------------
 static char g_log_path[512] = {0};
+static char g_log_path_internal[512] = {0};
 static volatile int g_stage = 0;
 static std::atomic<uint64_t> g_tick_count{0};
 static long long now_ms() {
@@ -62,6 +63,10 @@ static void logf(const char* fmt, ...) {
 #else
     fprintf(stderr, "%s", buf);
 #endif
+    if (g_log_path_internal[0]) {
+        int fd = open(g_log_path_internal, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        if (fd >= 0) { ssize_t r = write(fd, buf, n); (void)r; close(fd); }
+    }
     if (g_log_path[0]) {
         int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
         if (fd >= 0) { ssize_t r = write(fd, buf, n); (void)r; close(fd); }
@@ -73,6 +78,9 @@ static void init_log_path(const char* pkg) {
     snprintf(dir, sizeof(dir), "/storage/emulated/0/Android/data/%s/files", pkg);
     mkdir(dir, 0777);
     snprintf(g_log_path, sizeof(g_log_path), "%s/gnsj_log.txt", dir);
+    snprintf(dir, sizeof(dir), "/data/user/0/%s/files", pkg);
+    mkdir(dir, 0777);
+    snprintf(g_log_path_internal, sizeof(g_log_path_internal), "%s/gnsj_log.txt", dir);
 }
 static void sig_handler(int sig, siginfo_t* info, void* uctx) {
     unsigned long pc = 0, lr = 0;
@@ -83,8 +91,9 @@ static void sig_handler(int sig, siginfo_t* info, void* uctx) {
 #endif
     char buf[256];
     int n = snprintf(buf, sizeof(buf), "!! SIGNAL %d addr=%p pc=%p lr=%p stage=%d\n", sig, info ? info->si_addr : 0, (void*)pc, (void*)lr, g_stage);
-    if (g_log_path[0]) {
-        int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    const char* lp[2] = { g_log_path_internal, g_log_path };
+    for (int k = 0; k < 2; k++) if (lp[k][0]) {
+        int fd = open(lp[k], O_WRONLY | O_CREAT | O_APPEND, 0666);
         if (fd >= 0) { ssize_t r = write(fd, buf, n); (void)r; close(fd); }
     }
     struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL; sigaction(sig, &sa, nullptr);
@@ -2650,25 +2659,27 @@ static void* worker(void*) {
         if (hr != 0) o_il2cpp_init = nullptr;
     }
 
-    // 优先等 il2cpp_init 完成标志；最多等 8 秒兜底（防错过 il2cpp_init 导致迟迟不挂钩）
-    for (int i = 0; i < 80 && !g_il2cpp_inited.load(); i++) usleep(100000);
-    if (!g_il2cpp_inited.load()) {
-        logf("WARN il2cpp_init hook fallback timer reached (8s), continue by elapsed time");
-        g_il2cpp_inited.store(true);
-    }
-    usleep(1000000); // 再留 1 秒让核心类就绪
+    // 严格等 il2cpp_init 完成（il2cpp_init hook 在 UnityPlayer 初始化前就装好了，必定能捕获；
+    // 绝不盲目调 il2cpp_domain_get 提前探测导致未初始化崩溃）
+    for (int i = 0; i < 1200 && !g_il2cpp_inited.load(); i++) usleep(100000); // 最长等 120s
+    if (!g_il2cpp_inited.load()) logf("WARN il2cpp_init still not flagged after 120s, will retry loop safely");
 
-    // 读元数据找 EventSystem.Update（纯元数据查询，安全）
     g_stage = 2;
-    void* evCls = find_class("UnityEngine.EventSystems", "EventSystem");
-    MRef evUp = RM(evCls, "Update", 0);
-    if (!evUp.ptr) evUp = RM(evCls, "Update", 0);
-    logf("EventSystem.Update ptr=%p mi=%p", evUp.ptr, evUp.mi);
-    if (evUp.ptr) {
+    // 重试循环直到成功解析并挂上 EventSystem.Update（慢设备上元数据未就绪就等一等再来）
+    for (int attempt = 0; attempt < 240; attempt++) {
+        if (!g_il2cpp_inited.load() && attempt < 240) { usleep(500000); continue; }
+        void* evCls = find_class("UnityEngine.EventSystems", "EventSystem");
+        MRef evUp = evCls ? RM(evCls, "Update", 0) : MRef{};
+        if (!evUp.ptr) {
+            if (attempt % 10 == 0) logf("waiting EventSystem.Update (attempt %d)", attempt);
+            usleep(500000);
+            continue;
+        }
+        logf("EventSystem.Update ptr=%p mi=%p (attempt %d)", evUp.ptr, evUp.mi, attempt);
         int r = DobbyHook(evUp.ptr, (void*)h_EventSystemUpdate, (void**)&o_EventSystemUpdate);
         logf("DobbyHook EventSystem.Update r=%d", r);
-    } else {
-        logf("FATAL: EventSystem.Update not resolved");
+        if (r == 0) break;
+        usleep(500000);
     }
     return nullptr;
 }
