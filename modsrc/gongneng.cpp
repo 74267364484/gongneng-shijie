@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <stdint.h>
 #include <string.h>
+#include "dobby.h"
 
 #define LOGT "GNSJ"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOGT, __VA_ARGS__)
@@ -150,8 +151,6 @@ static void h_UpdateCombat(void* self, const void* m) {
 }
 
 // ---------------- 线程：等 libil2cpp.so 出来再挂钩 ----------------
-typedef int (*t_DobbyHook)(void*, void*, void**);
-static t_DobbyHook p_DobbyHook = nullptr;
 static uintptr_t g_base = 0;
 
 static int find_il2cpp(struct dl_phdr_info* info, size_t, void*) {
@@ -163,26 +162,38 @@ static int find_il2cpp(struct dl_phdr_info* info, size_t, void*) {
 }
 
 static void* worker(void*) {
+    // 1) 等 libil2cpp.so 被映射
     while (!g_base) {
         dl_iterate_phdr(find_il2cpp, nullptr);
-        if (!g_base) usleep(80000);
+        if (!g_base) usleep(50000);
     }
     LOGI("libil2cpp base = %p", (void*)g_base);
 
-    if (!p_DobbyHook) { LOGI("DobbyHook not found"); return nullptr; }
+    // 2) 等 il2cpp 运行时初始化完成：il2cpp_domain_get() 返回非空，再留 1.5 秒余量
+    typedef void* (*t_domain_get)(void);
+    t_domain_get domain_get = nullptr;
+    void* h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_GLOBAL);
+    if (h) domain_get = (t_domain_get)dlsym(h, "il2cpp_domain_get");
+    if (domain_get) {
+        for (int i = 0; i < 900; i++) {
+            if (domain_get() != nullptr) break;
+            usleep(100000);
+        }
+    }
+    usleep(1500000);
 
     p_get_Local = (void* (*)(const void*))(g_base + RVA_get_Local);
     p_set_fov   = (void (*)(void*, float, const void*))(g_base + RVA_Cam_setFOV);
 
     int r = 0;
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_Update), (void*)h_Update, (void**)&o_Update);
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_LateUpdate), (void*)h_LateUpdate, (void**)&o_LateUpdate);
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_Movement), (void*)h_Movement, (void**)&o_Movement);
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_RpcUpdateHealth), (void*)h_RpcUpdateHealth, (void**)&o_RpcUpdateHealth);
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_CmdDamage), (void*)h_CmdDamage, (void**)&o_CmdDamage);
-    r |= p_DobbyHook((void*)(g_base + RVA_Weapon_Update), (void*)h_WeaponUpdate, (void**)&o_WeaponUpdate);
-    r |= p_DobbyHook((void*)(g_base + RVA_Weapon_Reload), (void*)h_WeaponReload, (void**)&o_WeaponReload);
-    r |= p_DobbyHook((void*)(g_base + RVA_PC_UpdateCombat), (void*)h_UpdateCombat, (void**)&o_UpdateCombat);
+    r |= DobbyHook((void*)(g_base + RVA_PC_Update), (void*)h_Update, (void**)&o_Update);
+    r |= DobbyHook((void*)(g_base + RVA_PC_LateUpdate), (void*)h_LateUpdate, (void**)&o_LateUpdate);
+    r |= DobbyHook((void*)(g_base + RVA_PC_Movement), (void*)h_Movement, (void**)&o_Movement);
+    r |= DobbyHook((void*)(g_base + RVA_PC_RpcUpdateHealth), (void*)h_RpcUpdateHealth, (void**)&o_RpcUpdateHealth);
+    r |= DobbyHook((void*)(g_base + RVA_PC_CmdDamage), (void*)h_CmdDamage, (void**)&o_CmdDamage);
+    r |= DobbyHook((void*)(g_base + RVA_Weapon_Update), (void*)h_WeaponUpdate, (void**)&o_WeaponUpdate);
+    r |= DobbyHook((void*)(g_base + RVA_Weapon_Reload), (void*)h_WeaponReload, (void**)&o_WeaponReload);
+    r |= DobbyHook((void*)(g_base + RVA_PC_UpdateCombat), (void*)h_UpdateCombat, (void**)&o_UpdateCombat);
 
     g_ready = true;
     LOGI("hooks installed, result=%d", r);
@@ -261,10 +272,6 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     static const int kOn[] = {F_GOD, F_ONEHIT, F_DMG2, F_AMMO, F_NORELOAD, F_NORECOIL, F_NOACC, F_SPEED, F_JUMP, F_DEPLOY, F_FOV};
     for (unsigned i = 0; i < sizeof(kOn)/sizeof(kOn[0]); i++) g_on[kOn[i]] = true;
 
-    // 先加载 Dobby 提供库（它自己的 JNI_OnLoad 会注册它那套菜单实现），再注册我们的，后注册的生效
-    void* dh = dlopen("libdobby.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!dh) { LOGI("dlopen libdobby failed: %s", dlerror()); }
-    else { p_DobbyHook = (t_DobbyHook)dlsym(dh, "DobbyHook"); }
 
     jclass menu = env->FindClass("uk/lgl/Menu");
     if (menu) {

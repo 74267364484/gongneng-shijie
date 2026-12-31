@@ -5,6 +5,11 @@
 
 ## 当前版本
 
+- **v0.8.0-m2（菜单版，修复启动闪退的改动）**：`gongneng-shijie-menu-0.8.0-m2.apk`
+  - versionCode 26；Dobby 改为自编译静态链接（不再依赖旧 LITEAPKS 库 / 不再 dlopen libdobby.so）
+  - 等 `il2cpp_domain_get()` 有值后再等 1.5s 才挂钩，避免在 Unity 初始化期间改代码
+- m1 已废弃（点图标即退，怀疑 dlopen 旧库触发）
+
 - **v0.8.0-m1（菜单版，真机待测）**：`功能世界-菜单版-0.8.0-m1.apk`
   - 包名 `com.gongneng.shijie`，versionCode 25，仅 arm64-v8a
   - 菜单 11 个开关，**默认全部开启**，可随意关闭；中文界面
@@ -32,7 +37,7 @@
   - 注册 `uk.lgl.Menu` 的 7 个 native 方法（GetFeatureList / Icon / IconWebViewData / Init / IsGameLibLoaded / MiscList / SettingsList）
   - 注册 `uk.lgl.Preferences.Changes`，接收开关变化
   - 等 `libil2cpp.so` 加载后，用 DobbyHook 挂钩 8 个 il2cpp 方法（地址 = 基址 + Il2CppDumper 的 RVA）
-- 原来的 LITEAPKS mod 库改名成 `libdobby.so` 保留在包内，只借它导出的 `DobbyHook`（内部调用前先 dlopen 它，再注册我们的 natives 覆盖掉它的菜单实现）
+- Dobby 从源码（2023 年重构前的 master，commit a588a0d~1，修了 logging.h 的 inline 问题）用 NDK r27c 编译为静态库链接进 libLITEAPKS.COM.so；包里不再有旧 LITEAPKS 库
 - 菜单格式：`<id>_CollapseAdd_Toggle_<中文名>_True`（`_True` = 默认开）
 
 ## 目录
