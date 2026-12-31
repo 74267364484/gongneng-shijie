@@ -76,3 +76,26 @@
 ## 已知限制
 - 沙箱无法在 KVM 下运行完整游戏对局（官方模拟器只能走 TCG 纯软件加速 + ARM 翻译层，应用 attach 超时），因此实机表现仍建议在真机确认。
 - 与联网权威校验相关的项目（如高倍率手雷/群杀在特别严格的服务端插件下被丢弃）取决于私服服务端策略。
+
+
+## v1.0.2 修复与新增（2027-01-01）
+1. **根治“抹杀/群杀/秒杀把人炸出世界、挖地形，关掉菜单还掉”**：
+   - 根因：此前使用 `dmgType=5`（vehicleExplosion）通道，而 `HandleDamageRPC` 在 2..5 爆炸分支中**在每个客户端无条件调用 `CreateExplosion`（含 `ExplosionForce` 刚体爆炸推力）和 `TerrainManager.DeformTerrain`（永久挖掘地形弹坑）**；且 `do_mass_kill` 把爆炸中心设在本地玩家头顶 +2 米，导致玩家自己被炸飞/掉进自己脚下弹坑；地形形变与已被 `F_AIRRES` 累加改写的 `choosenSpawnPos` 在关开关后不会复原。
+   - 修复：抹杀、一键群杀/清场/自动群杀、秒杀补刀全部改用 **`dmgType=0`（DamageType.accident）纯伤害包**（`_target=目标数字 netId`、`_dmg=255`、`_data=""` 非空空串）。已核实 `dmgType=0` 分支在 `ClientKillLogics(issuedPlayer=null, ...)` 中直接扣血（无友伤判断），随后检查 `_data.Length<1` 直接 `ret`（`0x123bc18`），**0 爆炸、0 地形形变**。
+2. **清道夫抹杀采用“打死为主，检测锁血再强压”**：
+   - 默认纯伤害打击窗口约 1.3s，正常目标死亡/进入重生即停止；开启“连击”则按间隔持续。
+   - 锁血判定（主线程采样）：目标本地血量被扣空后无重生计时又回满 ≥2 次（对方客户端 `RpcUpdateHealth` 心跳回传高血量），或承受 ≥6 轮纯伤害后窗口内仍持续移动 >4m。判定后进入 6s 强压模式，交替发 `dmgType=0` 纯伤害与 `dmgType=1` 子弹头（`_data="1"`）触发 `GotHitFrom` 受击反馈，**绝不发送 2..5 爆炸包**。关闭“连击”立即停止所有打击任务。
+3. **菜单危险项默认全关与即时恢复**：
+   - `F_WALLCLIP`（穿墙）、`F_MODELCLIP`（改为“穿人”）、`F_FLY`（飞天）、`F_LOWG`（低重力）、`F_VEHFLY`（飞车）、`F_AIRRES`（空中复活）默认全部改为关。
+   - 穿墙关闭碰撞体绑定具体对象指针，关开关下一帧立即 `SetPlayerColliders(true)`。
+   - 穿人不再调用 `SetPlayerColliders` 禁用别人的物理胶囊（`controllerColliders`），改用 `Physics.IgnoreCollision(myCapsule, otherCapsule, true/false)` 只忽略玩家之间的碰撞，关闭时逐对恢复。
+   - 空中复活只读重生后坐标临时 +80m 并锁定若干帧，**绝不写回 `choosenSpawnPos` 原字段**；关闭开关立即清空覆盖帧。
+4. **两种假设备 ID 功能，菜单版与清道夫版均有**：
+   - 原理：hook `PlayerControl.CmdSyncPlayersData(string,int,string)` 替换第 3 个参数（默认关闭时纯透传）。服务端仅在首次 `deviceID` 为 `"null"` 时接收绑定，并用 `CleanString` 去 `/|<>*` 与 Trim，无加密校验；空串/`"n/a"` 会被服务端写成 `"null"`，因此本地清洗后为空时自动回退到 32 位随机 hex。
+   - 模式一“每局随机假 ID”：同一 `PlayerControl` 对象（同一局）保持同一个 32 位 hex 随机串，新 `PlayerControl` 对象（新局/重连）自动生成新随机串。
+   - 模式二“自定义固定假 ID”：使用用户指定字符串（非空才生效）。
+   - 菜单版入口：`Map & Network` 分类下 `伪造上报设备ID` 开关 + `设备ID模式` 下拉（Random Each Match / Custom Fixed）+ `自定义设备ID字符串` 输入框。
+   - 清道夫版入口：左上角抹杀面板新增 `随机假ID` 开关按钮（切换关/每局随机）和 `自定义ID` 按钮（弹出原生输入框输入固定假 ID、或恢复真实 ID），配置持久化在 `SharedPreferences`（`gnsj_scav_devid`），跨局跨重启保留，每局首次上报自动替换。
+
+## 离线验证（v1.0.2）
+四种构建在 qemu-user + 真 `libil2cpp.so` 下全部通过：**菜单英文 41/41、菜单汉化 49/49、纯清道夫英文 42/42、纯清道夫汉化 50/50，0 失败**。新增断言覆盖：纯伤害群杀仅含 `dmgType=0` 且排除队友/自己/target=0、秒杀补刀仅纯伤害且限流、穿墙立即恢复碰撞、穿人只调用 `IgnoreCollision` 且成对恢复、空中复活不改 `choosenSpawnPos`、清道夫普通目标按时停止打击、锁血目标进入强压仍 0 个 `2..5` 包且关连击清空任务、假 ID 开关透传/随机稳定与跨对象变化/自定义/空值回退。

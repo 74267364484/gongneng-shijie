@@ -64,7 +64,7 @@ def patch_manifest(pkg, label, vname):
         return 'android:authorities="' + m.group(1).replace('com.MA.Polyfield', pkg) + '"'
     s = re.sub(r'android:authorities="([^"]*)"', repl_auth, s)
     # manifest versionCode / versionName 同步更新
-    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="101"', s)
+    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="102"', s)
     s = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{vname}"', s)
     return s
 
@@ -89,7 +89,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     act_txt = patch_activity(mode)
     assert ('StartWithoutPermission' in act_txt) == (mode == 1), f'activity StartWithoutPermission mismatch mode={mode}'
     write_fresh(act_smali_path, act_txt)
-    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 101', yml0)
+    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 102', yml0)
     yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
     write_fresh(BUILD + '/apktool.yml', yml)
 
@@ -99,7 +99,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
 
     raw = f'{OUT}/{key}-raw.apk'
     aligned = f'{OUT}/{key}-aligned.apk'
-    signed = f'{OUT}/gongneng-{key}-1.0.1.apk'
+    signed = f'{OUT}/gongneng-{key}-1.0.2.apk'
     for f in (raw, aligned, signed):
         if os.path.exists(f): os.remove(f)
 
@@ -126,7 +126,8 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     import warnings; warnings.filterwarnings('ignore')
     a = APK(signed)
     assert a.package == pkg, f'package {a.package} != {pkg}'
-    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 101, f'bad version {a.version_name} {a.version_code}'
+    assert b'nativeSetDevIdConfig' in c15, f'{key} missing new deviceID java methods'
+    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 102, f'bad version {a.version_name} {a.version_code}'
     assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
     xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
     assert 'usesCleartextTraffic' in xmltree and '="0.7.6"' in xmltree, 'manifest cleartext or versionName wrong'

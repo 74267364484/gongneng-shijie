@@ -91,8 +91,16 @@ static void fake_o_PC_Movement2(void* self, const void*) { g_seen_speed = *(floa
 
 struct CmdRec { uint8_t t; uint32_t target; std::string data; int cnt; };
 static std::vector<CmdRec> g_cmds;
+static uint32_t g_mock_lock_netid = 0;
+static void* g_mock_pc_by_netid[5] = {nullptr,nullptr,nullptr,nullptr,nullptr};
 static void fake_o_CmdDamage(void* self, uint8_t t, uint8_t wid, uint8_t d, uint32_t target, uint8_t isnpc, void* data, const void*) {
     g_called_oCmdDmg++;
+    if (t == 0 && target && target != g_mock_lock_netid) {
+        for (int i=1;i<=4;i++) if (g_mock_pc_by_netid[i] && rf<uint32_t>(g_mock_pc_by_netid[i], 0x700) == target) {
+            int& h = *(int*)((char*)g_mock_pc_by_netid[i] + O_pc_health);
+            h -= (int)d > 0 ? (int)d : 255;
+        }
+    }
     g_cmds.push_back({t, target, u16_to_utf8(data, 8192), (int)d});
 }
 
@@ -108,6 +116,34 @@ static void* create_real_dict_from_field(void* ownerCls, const char* fname) {
 static void dict_put(void* dict, const char* key, void* val) {
     MRef si = RM(dict, "set_Item", 1); // instance -> cls from obj header not needed, pass set_Item from class
     (void)si;
+}
+
+static int g_col_call_count = 0;
+static void* g_col_last_obj = nullptr;
+static bool g_col_last_on = true;
+static int g_col_false_on_others = 0;
+struct MockSetCol {
+    static void fn(void* o, bool on, const void*) {
+        g_col_call_count++;
+        g_col_last_obj = o; g_col_last_on = on;
+        if (!on && o != g_local_mock_ptr) g_col_false_on_others++;
+    }
+};
+static std::vector<std::pair<void*, std::pair<void*, bool>>> g_ign_calls;
+static int g_ign_active_true = 0;
+struct MockIgnore {
+    static void fn(void* a, void* b, bool ig, const void*) {
+        g_ign_calls.push_back({a, {b, ig}});
+    }
+};
+static std::vector<std::pair<void*, std::string>> g_sync_calls;
+static void fake_o_SyncPlayersData(void* self, void* nameStr, int clsIdx, void* devStr, const void* m) {
+    g_sync_calls.push_back({self, u16_to_utf8(devStr, 256)});
+}
+static bool is_hex32(const std::string& s) {
+    if (s.size() != 32) return false;
+    for (char c : s) if (!((c>='0'&&c<='9')||(c>='a'&&c<='f'))) return false;
+    return true;
 }
 
 int main(int argc, char** argv) {
@@ -150,11 +186,14 @@ int main(int argc, char** argv) {
     printf("g_hook_ok=%d g_hook_fail=%d g_core_ready=%d\n", g_hook_ok, g_hook_fail, (int)g_core_ready.load());
     CHECK(g_hook_fail == 0, "All expected Dobby hooks installed on real libil2cpp with 0 failures");
 #if MODE_SCAV
-    CHECK(g_hook_ok == (ENABLE_ZH ? 1 : 0), "Pure Scav: ZERO gameplay Dobby hooks installed (only optional Text.set_text)");
+    CHECK(g_hook_ok == (ENABLE_ZH ? 2 : 1), "Pure Scav: ONLY default-passthrough deviceID report hook (+ optional Text.set_text) installed; ZERO combat/movement cheat hooks");
     bool anyDefOn = false; for (int i=0;i<6000;i++) if (g_on[i].load()) anyDefOn = true;
     CHECK(!anyDefOn, "Pure Scav: every cheat toggle g_on is false by default");
 #else
-    CHECK(g_hook_ok >= (ENABLE_ZH ? 24 : 23), "Menu build: all gameplay hooks installed");
+    CHECK(g_hook_ok >= (ENABLE_ZH ? 25 : 24), "Menu build: all gameplay hooks + deviceID report hook installed");
+    CHECK(!g_on[F_WALLCLIP].load() && !g_on[F_MODELCLIP].load() && !g_on[F_FLY].load() &&
+          !g_on[F_LOWG].load() && !g_on[F_VEHFLY].load() && !g_on[F_AIRRES].load() && !g_on[F_DEVID_FAKE].load(),
+          "Menu build: wallclip/modelclip/fly/lowg/vehfly/airrespawn/fakedevid all default OFF");
 #endif
 
     int missingOff = 0;
@@ -162,7 +201,7 @@ int main(int argc, char** argv) {
     for (int x : offs) if (x < 0) missingOff++;
     CHECK(missingOff == 0, "Every required field offset resolved (missing==0)");
 
-    MRef mrefs[] = {M_get_Local, M_pc_SetColliders, M_comp_tr, M_comp_go, M_obj_name, M_tr_getpos, M_tr_setpos, M_tr_fwd, M_tr_right, M_rb_getvel, M_rb_setvel, M_rb_setgrav, M_cam_w2s, M_cam_main, M_cam_setfov, M_anim_bone, M_pcb_Grenade, M_pcb_Shoot, M_pcb_PickUp, M_pcb_SelInv, M_pcb_CreateW, M_nb_netid, M_gm_getinst, M_mm_getinst, M_gm_SpawnVeh, M_mm_SpawnObj, M_mm_LoadMap, M_pc_CmdDmg, M_pc_CmdTeam, M_pc_CmdClass, M_pv_GetInOut, M_pv_CmdSyncTr, M_pv_CmdVehShoot, M_veh_LocalShoot, M_veh_GetRb, M_veh_Repair, M_pm_GetById, M_nm_GetById, M_res_findall, M_res_getbuiltin, M_font_dyn, M_text_setfont, M_text_getfont, M_text_gettext};
+    MRef mrefs[] = {M_get_Local, M_pc_SetColliders, M_comp_tr, M_comp_go, M_obj_name, M_tr_getpos, M_tr_setpos, M_tr_fwd, M_tr_right, M_rb_getvel, M_rb_setvel, M_rb_setgrav, M_cam_w2s, M_cam_main, M_cam_setfov, M_anim_bone, M_pcb_Grenade, M_pcb_Shoot, M_pcb_PickUp, M_pcb_SelInv, M_pcb_CreateW, M_nb_netid, M_gm_getinst, M_mm_getinst, M_gm_SpawnVeh, M_mm_SpawnObj, M_mm_LoadMap, M_pc_CmdDmg, M_pc_CmdTeam, M_pc_CmdClass, M_pv_GetInOut, M_pv_CmdSyncTr, M_pv_CmdVehShoot, M_veh_LocalShoot, M_veh_GetRb, M_veh_Repair, M_pm_GetById, M_nm_GetById, M_res_findall, M_res_getbuiltin, M_font_dyn, M_text_setfont, M_text_getfont, M_text_gettext, M_phys_ignorecol};
     int badM = 0; for (auto& m : mrefs) if (!m.ptr) badM++;
     CHECK(badM == 0, "Every required method pointer resolved (missing==0)");
 
@@ -182,11 +221,8 @@ int main(int argc, char** argv) {
     o_PCB_CmdShoot = fake_o_PCB_CmdShoot;
     g_speed_off_for_test = O_pc_speed;
     o_PC_Movement = fake_o_PC_Movement2;
-    M_pc_SetColliders.ptr = (void*)fake_o_IsGrounded; // not used to check - avoid real call (void return, harmless)
-    // give SetPlayerColliders a proper no-op void fn
-    auto fakeSetCol = [](void*, bool, const void*){};
-    // C++ non-capturing lambda converts to fn pointer
-    M_pc_SetColliders.ptr = (void*)(void(*)(void*,bool,const void*))fakeSetCol;
+    M_pc_SetColliders.ptr = (void*)&MockSetCol::fn;
+    M_phys_ignorecol.ptr = (void*)&MockIgnore::fn;
 
     // mock world setup
     g_local_mock_ptr = alloc_mock();
@@ -200,6 +236,7 @@ int main(int argc, char** argv) {
     wf<void*>(pE1, O_pc_team, sBlue); wf<void*>(pE2, O_pc_team, sBlue);
     wf<void*>(me, O_pc_pid, mkpstr("MyNick")); wf<void*>(pAlly, O_pc_pid, mkpstr("AllyNick"));
     wf<void*>(pE1, O_pc_pid, mkpstr("EnemyNick1"));
+    g_mock_pc_by_netid[1]=me; g_mock_pc_by_netid[2]=pAlly; g_mock_pc_by_netid[3]=pE1; g_mock_pc_by_netid[4]=pE2;
     wf<uint32_t>(me, 0x700, 1001); wf<uint32_t>(pAlly, 0x700, 1002); wf<uint32_t>(pE1, 0x700, 1003); wf<uint32_t>(pE2, 0x700, 1004);
     wf<int>(me, O_pc_health, 100); wf<int>(pAlly, O_pc_health, 80); wf<int>(pE1, O_pc_health, 100); wf<int>(pE2, O_pc_health, 100);
 
@@ -296,22 +333,28 @@ try {
 printf("STEP 5\n"); fflush(stdout);
 try {
 
-    // 5. Mass kill packet (AoE): only enemies + NPC(0) no allies, target arg = 0, dmgType = 5
+    // 5. Pure mass kill: dmgType=0 packets to enemy netIds only; never dmgType 2..5, never target=0, empty _data
     g_cmds.clear(); g_on[F_AOE_NPC].store(false); g_on[F_AOE_VEH].store(false);
     do_mass_kill(false);
-    CHECK(g_cmds.size() == 1 && g_cmds[0].t == 5 && g_cmds[0].target == 0, "Mass kill sends one dmgType=5 broadcast with target=0");
-    std::string d0 = g_cmds.empty() ? "" : g_cmds[0].data;
-    bool hasE1 = d0.find("EnemyOneObj:99999") != std::string::npos;
-    bool hasE2 = d0.find("EnemyTwoObj:99999") != std::string::npos;
-    bool hasAlly = d0.find("AllyObj:") != std::string::npos;
-    bool hasMe = d0.find("MeObj:") != std::string::npos;
-    CHECK(hasE1 && hasE2 && !hasAlly && !hasMe, "Mass kill _data contains enemy names only, excludes allies and self");
+    bool allPure0 = !g_cmds.empty(); bool noExpl = true; bool hasSelf = false, hasAlly = false, hasT0 = false;
+    int enemyTargetHits = 0;
+    for (auto& c : g_cmds) {
+        if (c.t != 0 || !c.data.empty()) allPure0 = false;
+        if (c.t >= 2 && c.t <= 5) noExpl = false;
+        if (c.target == 0) hasT0 = true;
+        if (c.target == 1001) hasSelf = true;
+        if (c.target == 1002) hasAlly = true;
+        if (c.target == 1003 || c.target == 1004) enemyTargetHits++;
+    }
+    CHECK(allPure0 && noExpl && !hasSelf && !hasAlly && !hasT0 && enemyTargetHits == g_cmds.size(),
+          "Pure mass kill sends ONLY dmgType=0 packets to enemy netIds (no explosion, no terrain deform, no self/ally, no target=0)");
 
 
 } catch (...) { printf("EXC caught in block 5\n"); }
 printf("STEP 6\n"); fflush(stdout);
 try {
 
+    wf<int>(pE1, O_pc_health, 100); wf<int>(pE2, O_pc_health, 100); wf<uint8_t>(pE1, O_pc_dead, 0); wf<uint8_t>(pE2, O_pc_dead, 0);
     // 6. Silent aim bullet dir points toward target head (enemy at (5, y, 40))
     g_on[F_SILENTAIM].store(true); g_on[F_AIMHEAD].store(true); g_on[F_AIMNPC].store(false);
     g_int[S_AIMFOV].store(500);
@@ -336,21 +379,15 @@ try {
 printf("STEP 7\n"); fflush(stdout);
 try {
 
-    // Silent aim h_CmdDamage finisher test: fake GetPlayerById returns pE1
-    struct FakeGetP { static void* get(uint32_t id, const void*) { extern void* g_pE1_ptr; return (void*)g_pE1_ptr; } };
-    extern void* g_pE1_ptr;
-    g_pE1_ptr = pE1;
-    M_pm_GetById.ptr = (void*)&FakeGetP::get;
-    void* nmFnNull = (void*)0; (void)nmFnNull;
-    M_nm_GetById.ptr = nullptr; // avoid real GetNpcById
+    // Pure one-hit finisher test (no explosion packet)
     o_CmdDamage = fake_o_CmdDamage;
     g_cmds.clear();
     g_on[F_ONEHIT].store(true); g_on[F_DMGMUL].store(false);
-    // set netId on me and pE1 via fake netid
-    h_CmdDamage(me, 1, 2, 20, 555, 0, nullptr, nullptr);
-    CHECK(g_cmds.size() == 2 && g_cmds[0].cnt == 255, "h_CmdDamage one-hit rewrites bullet damage byte to 255");
-    bool finisher = false; for (auto& c : g_cmds) if (c.t == 5 && c.data.find("EnemyOneObj:9999") != std::string::npos) finisher = true;
-    CHECK(finisher, "h_CmdDamage one-hit sends dmgType=5 finisher packet at target");
+    h_CmdDamage(me, 1, 2, 20, 555, 0, p_str_new(""), nullptr);
+    CHECK(g_cmds.size() == 2 && g_cmds[0].t == 1 && g_cmds[0].cnt == 255 && g_cmds[1].t == 0 && g_cmds[1].target == 555 && g_cmds[1].data.empty(),
+          "One-hit sends normal 255 bullet + ONE pure dmgType=0 finisher to target netId (no dmgType=5)");
+    h_CmdDamage(me, 1, 2, 20, 555, 0, p_str_new(""), nullptr);
+    CHECK(g_cmds.size() == 3, "One-hit pure finisher is throttled per target (only 1 original bullet added within 100ms)");
 
 
 } catch (...) { printf("EXC caught in block 7\n"); }
@@ -384,6 +421,61 @@ try {
 
 
 } catch (...) { printf("EXC caught in block 9\n"); }
+printf("STEP 9B\n"); fflush(stdout);
+try {
+    // Collision immediate restore & modelclip only ignores my-capsule vs other-capsule
+    F_OR:;
+    // build capsule lists for me and pAlly
+    void* myList = alloc_mock(); void* myItems = alloc_mock(); void* myCap = alloc_mock();
+    void* alList = alloc_mock(); void* alItems = alloc_mock(); void* alCap = alloc_mock();
+    *(void**)((char*)myList + 16) = myItems; *(int*)((char*)myList + 24) = 1; *(void**)((char*)myItems + 32) = myCap;
+    *(void**)((char*)alList + 16) = alItems; *(int*)((char*)alList + 24) = 1; *(void**)((char*)alItems + 32) = alCap;
+    void* myCg = alloc_mock(); void* alCg = alloc_mock();
+    *(void**)((char*)myCg + O_cg_ctrlcols) = myList; *(void**)((char*)alCg + O_cg_ctrlcols) = alList;
+    void* savedCg = rf<void*>(me, O_pc_cg);
+    void* savedAlCg = rf<void*>(pAlly, O_pc_cg);
+    wf<void*>(me, O_pc_cg, myCg); wf<void*>(pAlly, O_pc_cg, alCg);
+    set_mock_pos(me, {0,0,0});
+
+    g_on[F_WALLCLIP].store(false); g_on[F_SINK].store(false); g_on[F_MODELCLIP].store(false);
+    g_col_call_count = 0; g_ign_calls.clear();
+    h_PC_Update(me, nullptr);
+    CHECK(g_col_call_count == 0, "No SetPlayerColliders disable calls when wallclip/sink default OFF");
+
+    g_on[F_WALLCLIP].store(true);
+    h_PC_Update(me, nullptr);
+    CHECK(g_col_last_on == false && g_col_last_obj == me, "Wallclip ON disables local player colliders");
+    g_on[F_WALLCLIP].store(false);
+    h_PC_Update(me, nullptr);
+    CHECK(g_col_last_on == true && g_col_last_obj == me, "Wallclip OFF immediately restores colliders on next Update");
+
+    g_col_false_on_others = 0; g_ign_active_true = 0;
+    g_ign_calls.clear();
+    g_on[F_MODELCLIP].store(true);
+    // reset pair list to fresh by two update ticks
+    h_PC_Update(me, nullptr);
+    for (size_t i=0;i<g_ign_calls.size();i++) if (g_ign_calls[i].second.second) g_ign_active_true++;
+    CHECK(g_ign_active_true > 0 && g_col_false_on_others == 0, "Modelclip (Pass through players) uses IgnoreCollision pairs, never disables others colliders");
+    g_on[F_MODELCLIP].store(false);
+    h_PC_Update(me, nullptr);
+    int trueCnt = 0, falseCnt = 0;
+    for (auto& pr : g_ign_calls) { if (pr.second.second) trueCnt++; else falseCnt++; }
+    CHECK(falseCnt == trueCnt && trueCnt > 0, "Turning modelclip OFF restores IgnoreCollision(false) for every pair");
+
+    // Air respawn never writes choosenSpawnPos field
+    wf<Vec3>(me, O_pc_cpos, Vec3{10,20,30});
+    g_on[F_AIRRES].store(true); g_on[F_CUSTRES].store(false);
+    o_PC_RpcRespawn = nullptr; g_respawn_override_frames = 0;
+    h_PC_RpcRespawn(me, nullptr, 0, nullptr);
+    Vec3 cposAfter = rf<Vec3>(me, O_pc_cpos);
+    CHECK(cposAfter.x == 10 && cposAfter.y == 20 && cposAfter.z == 30 && g_respawn_override_frames > 0,
+          "Air respawn overrides position temporarily without modifying choosenSpawnPos field");
+    g_on[F_AIRRES].store(false);
+    h_PC_RpcRespawn(me, nullptr, 0, nullptr);
+    CHECK(g_respawn_override_frames == 0, "Turning air respawn off clears pending override frames");
+    wf<void*>(me, O_pc_cg, savedCg); wf<void*>(pAlly, O_pc_cg, savedAlCg);
+} catch (...) { printf("EXC caught in block 9B\n"); }
+
 printf("STEP 10\n"); fflush(stdout);
 try {
 
@@ -411,28 +503,94 @@ try {
 } catch (...) { printf("EXC caught in block 10\n"); }
 printf("STEP 11\n"); fflush(stdout);
 try {
-
-    // 10. Scav skill action in single-target mode -> fires dmgType=5 on target
-    g_mode = 2; g_scav_scope.store(0); g_scav_target_idx.store(0);
-    g_cmds.clear(); scav_fire_once();
-    bool anyT5 = false; for (auto& c : g_cmds) if (c.t == 5 && c.data.find(":99999") != std::string::npos) anyT5 = true;
-    CHECK(anyT5, "Scavenger skill single-target fires dmgType=5 lethal packets");
-    // Verify direct methodPointer path (when o_CmdDamage trampoline is null, i.e. no hook installed in pure Scav)
-    void (*savedOCmd)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = o_CmdDamage;
-    o_CmdDamage = nullptr;
-    void (*savedMCmd)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = nullptr;
-    (void)savedMCmd;
-    void* savedMPtr = M_pc_CmdDmg.ptr;
-    M_pc_CmdDmg.ptr = (void*)fake_o_CmdDamage;
+    wf<int>(pAlly, O_pc_health, 100); wf<int>(pE1, O_pc_health, 100); wf<int>(pE2, O_pc_health, 100);
+    wf<uint8_t>(pAlly, O_pc_dead, 0); wf<uint8_t>(pE1, O_pc_dead, 0); wf<uint8_t>(pE2, O_pc_dead, 0);
+    // Scav pure kill + lock pressure tests (shared in all configs via g_mode=2)
+    set_mock_pos(me, {0,0,0});
+    g_mode = 2; g_scav_scope.store(0); g_scav_target_idx.store(0); g_scav_auto.store(false);
+    g_scav_jobs.clear();
     g_cmds.clear();
     scav_fire_once();
-    bool directSent = false; for (auto& c : g_cmds) if (c.t == 5 && c.data.find(":99999") != std::string::npos) directSent = true;
-    CHECK(directSent, "Scav fires dmgType=5 packets via direct methodPointer even without any CmdDamage hook");
-    o_CmdDamage = savedOCmd;
-    M_pc_CmdDmg.ptr = savedMPtr;
-    g_mode = 1;
+    bool allT0 = !g_cmds.empty(); bool wrongTarget = false; bool anyExpl = false;
+    for (auto& c : g_cmds) {
+        if (c.t != 0) allT0 = false;
+        if (c.target != 1002) wrongTarget = true; // nearest non-local player pAlly netId=1002
+        if (c.t >= 2 && c.t <= 5) anyExpl = true;
+    }
+    CHECK(allT0 && !wrongTarget && !anyExpl, "Scav obliterate fires pure dmgType=0 at selected target netId (no explosion/dig packets)");
 
+    // direct methodPointer path without hook
+    void (*savedOCmd)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = o_CmdDamage;
+    o_CmdDamage = nullptr; void* savedMPtr = M_pc_CmdDmg.ptr; M_pc_CmdDmg.ptr = (void*)fake_o_CmdDamage;
+    g_scav_jobs.clear(); g_cmds.clear();
+    scav_fire_once();
+    bool directPure = !g_cmds.empty(); for (auto& c : g_cmds) if (c.t != 0) directPure = false;
+    CHECK(directPure, "Scav pure kill works via direct methodPointer when CmdDamageEntities hook is absent");
+    o_CmdDamage = savedOCmd; M_pc_CmdDmg.ptr = savedMPtr;
 
+    // Normal target burst expires and stops
+    g_mock_lock_netid = 0; wf<int>(pE2, O_pc_health, 100); wf<uint8_t>(pE2, O_pc_dead, 0);
+    g_scav_jobs.clear(); g_scav_auto.store(false);
+    g_scav_target_idx.store(1); // second nearest (pE2 netId=1004)
+    scav_fire_once();
+    for (int k=0;k<30;k++) { usleep(50000); scav_tick(); }
+    size_t sizeAfterBurst = g_cmds.size();
+    usleep(250000); scav_tick();
+    CHECK(g_cmds.size() == sizeAfterBurst && g_scav_jobs.empty(), "Normal target burst stops after window (does not spam forever)");
+    g_scav_target_idx.store(0);
+
+    // Suspected lock target enters pressure mode with t=0 & t=1 interference and ZERO t in 2..5
+    g_scav_jobs.clear(); g_cmds.clear(); g_scav_auto.store(true);
+    g_mock_lock_netid = 1002;
+    scav_fire_once();
+    Vec3 baseP = get_mock_pos(pAlly);
+    wf<int>(pAlly, O_pc_health, 100); wf<uint8_t>(pAlly, O_pc_dead, 0); wf<float>(pAlly, O_pc_respT, 0.0f);
+    for (int k=0;k<32;k++) {
+        baseP.x += 0.45f; set_mock_pos(pAlly, baseP); // moves ~14m over 1.6s while staying alive
+        wf<int>(pAlly, O_pc_health, 100);
+        scav_tick();
+        usleep(50000);
+    }
+    bool hasPressureT1 = false; bool hasAnyExpl2_5 = false;
+    for (auto& c : g_cmds) {
+        if (c.t == 1) hasPressureT1 = true;
+        if (c.t >= 2 && c.t <= 5) hasAnyExpl2_5 = true;
+    }
+    CHECK(hasPressureT1 && !hasAnyExpl2_5, "Suspected lock triggers pressure mode with bullet hit packets, NEVER any dmgType 2..5 terrain/explosion packet");
+    g_mock_lock_netid = 0; g_scav_auto.store(false); scav_stop_all_jobs_soon();
+    for (int k=0;k<8;k++) { usleep(50000); scav_tick(); }
+    CHECK(g_scav_jobs.empty(), "Turning Scav auto (lianji) OFF clears all strike jobs cleanly");
+
+    // Device ID spoof tests (all 4 configs)
+    o_CmdSyncPlayersData = fake_o_SyncPlayersData;
+    set_devid_config(0, "");
+    g_sync_calls.clear();
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    CHECK(g_sync_calls.size() == 1 && g_sync_calls[0].second == "REAL_DEV_999", "Fake deviceID OFF passes real deviceUniqueIdentifier unchanged");
+
+    set_devid_config(1, "");
+    g_sync_calls.clear();
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    std::string rnd1 = g_sync_calls.size()>1 ? g_sync_calls[1].second : "";
+    h_CmdSyncPlayersData(alloc_mock(), p_str_new("Other"), 1, p_str_new("REAL2"), nullptr);
+    std::string rnd2 = g_sync_calls.size()>2 ? g_sync_calls.back().second : "";
+    CHECK(is_hex32(rnd1) && rnd1 == (g_sync_calls.size()>1?g_sync_calls[0].second:"") && is_hex32(rnd2) && rnd2 != rnd1 && rnd1 != "REAL_DEV_999",
+          "Random fake deviceID: 32-hex, stable within one player object, different for a new player object (new match)");
+
+    set_devid_config(2, "MyCustomDevID-777");
+    g_sync_calls.clear();
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    CHECK(g_sync_calls.size() == 1 && g_sync_calls[0].second == "MyCustomDevID-777", "Custom fake deviceID sends exact custom string to server");
+
+    set_devid_config(2, "  <>/|*  "); // cleans to empty -> fallback random instead of server null
+    g_sync_calls.clear();
+    h_CmdSyncPlayersData(me, p_str_new("Nick"), 1, p_str_new("REAL_DEV_999"), nullptr);
+    std::string fb = g_sync_calls.empty() ? "" : g_sync_calls[0].second;
+    CHECK(is_hex32(fb) && fb != "n/a" && fb != "null", "Invalid/empty custom deviceID falls back to 32-hex (never triggers server n/a/null branch)");
+
+    set_devid_config(0, "");
+    g_mode = MODE_SCAV ? 2 : 1;
 } catch (...) { printf("EXC caught in block 11\n"); }
 #if ENABLE_ZH
     init_zh_maps();

@@ -45,6 +45,9 @@ enum FID {
 
     // 地图与网络
     F_ANTIKICK = 1501,
+    F_DEVID_FAKE = 1502,
+    S_DEVID_MODE = 4003,
+    T_DEVID_STR = 5005,
     T_MAPDATA = 5003, T_SPAWNSTR = 5004,
     B_INJECTMAP = 3028, B_SPAWNOBJ = 3029, B_COVERING = 3030, B_DUMPPREFABS = 3031, B_SPAWNVEH = 3032,
 };
@@ -78,10 +81,10 @@ static const MenuRow kMenu[] = {
     { F_SLOW, CT_TOGGLE, 0, 0,0,0, "Slow Down (use without Speed)", "减速(关闭加速后生效)", nullptr, nullptr },
     { F_SLIDE, CT_TOGGLE, 0, 1,0,0, "Slide Boost", "滑步加速", nullptr, nullptr },
     { F_INFJUMP, CT_TOGGLE, 0, 1,0,0, "Infinite Jump", "无限跳", nullptr, nullptr },
-    { F_LOWG, CT_TOGGLE, 0, 1,0,0, "Low Gravity", "低重力", nullptr, nullptr },
-    { F_FLY, CT_TOGGLE, 0, 1,0,0, "Fly (hover when idle)", "飞天(松手悬浮/方向键飞)", nullptr, nullptr },
-    { F_WALLCLIP, CT_TOGGLE, 0, 1,0,0, "Wall Noclip (hover)", "穿墙(悬浮不坠落)", nullptr, nullptr },
-    { F_MODELCLIP, CT_TOGGLE, 0, 1,0,0, "Pass Through Models", "穿模型(穿过人物)", nullptr, nullptr },
+    { F_LOWG, CT_TOGGLE, 0, 0,0,0, "Low Gravity", "低重力", nullptr, nullptr },
+    { F_FLY, CT_TOGGLE, 0, 0,0,0, "Fly (hover when idle)", "飞天(松手悬浮/方向键飞)", nullptr, nullptr },
+    { F_WALLCLIP, CT_TOGGLE, 0, 0,0,0, "Wall Noclip (disables collision)", "穿墙(关碰撞体慎用)", nullptr, nullptr },
+    { F_MODELCLIP, CT_TOGGLE, 0, 0,0,0, "Pass Through Players Only", "穿人(只穿玩家不穿地形)", nullptr, nullptr },
     { F_SINK, CT_TOGGLE, 0, 0,0,0, "Ground Sink Mode", "钻地模式(持续下潜)", nullptr, nullptr },
     { B_SINKNOW, CT_BUTTON, 0, 0,0,0, "Sink Down 8m Now", "立即下钻8米", nullptr, nullptr },
     { T_TPXYZ, CT_INPUT, 0, 0,0,0, "Teleport XYZ (x,y,z)", "瞬移坐标x,y,z", nullptr, "0,30,0" },
@@ -90,7 +93,7 @@ static const MenuRow kMenu[] = {
     { F_CUSTRES, CT_TOGGLE, 0, 0,0,0, "Custom Respawn Point", "任意点复活(自定义坐标)", nullptr, nullptr },
     { T_RESPAWNXYZ, CT_INPUT, 0, 0,0,0, "Respawn XYZ (x,y,z)", "复活点坐标x,y,z", nullptr, "0,50,0" },
     { B_SETRESPAWNHERE, CT_BUTTON, 0, 0,0,0, "Save Current Pos as Respawn", "把当前位置设为复活点", nullptr, nullptr },
-    { F_AIRRES, CT_TOGGLE, 0, 1,0,0, "Air Respawn (+80m)", "空中复活(抬高80米)", nullptr, nullptr },
+    { F_AIRRES, CT_TOGGLE, 0, 0,0,0, "Air Respawn (+80m once)", "空中复活(重生抬高80米)", nullptr, nullptr },
 
     // ---- 透视与瞄准 ----
     { -1, 0, 1, 0,0,0, "", "", nullptr, nullptr },
@@ -123,7 +126,7 @@ static const MenuRow kMenu[] = {
     { S_DMGMUL, CT_SEEK, 2, 0,200,1000, "Damage Mult (%) min=200", "伤害倍率%", nullptr, nullptr },
     { F_NODIST, CT_TOGGLE, 2, 1,0,0, "Ignore Distance", "无视距离", nullptr, nullptr },
     { B_AOKNOW, CT_BUTTON, 2, 0,0,0, "Mass Kill Enemies NOW", "一键全图群杀敌人", nullptr, nullptr },
-    { B_NUKEALL, CT_BUTTON, 2, 0,0,0, "Kill ALL Players+NPC+Vehicles NOW", "一键清场(所有目标)", nullptr, nullptr },
+    { B_NUKEALL, CT_BUTTON, 2, 0,0,0, "Kill All Non-Local Players+NPC", "一键清场(非本地玩家和NPC)", nullptr, nullptr },
     { F_AUTOAOK, CT_TOGGLE, 2, 0,0,0, "Auto Mass Kill Loop", "自动群杀(按间隔)", nullptr, nullptr },
     { S_AOK_INT, CT_SEEK, 2, 0,30,200, "Auto Kill Interval (0.1s)", "自动群杀间隔(0.1秒)", nullptr, nullptr },
     { F_AOE_NPC, CT_TOGGLE, 2, 1,0,0, "Hit NPCs in AoE", "群杀包含打NPC", nullptr, nullptr },
@@ -154,9 +157,9 @@ static const MenuRow kMenu[] = {
     { B_THROWGRENADE, CT_BUTTON, 3, 0,0,0, "Throw Grenade Now", "立即丢一颗雷", nullptr, nullptr },
     { F_AUTOGRENADE, CT_TOGGLE, 3, 0,0,0, "Auto Grenade Throw Loop", "手雷连丢(按间隔)", nullptr, nullptr },
     { S_GRENADEINT, CT_SEEK, 3, 0,250,2000, "Grenade Loop Interval ms", "连丢间隔(毫秒)", nullptr, nullptr },
-    { F_EXPSPAM, CT_TOGGLE, 3, 0,0,0, "Explosion Spam Loop", "爆炸物刷屏(按间隔)", nullptr, nullptr },
+    { F_EXPSPAM, CT_TOGGLE, 3, 0,0,0, "Explosion Spam Loop (Digs Ground)", "爆炸刷屏(会炸地形慎用)", nullptr, nullptr },
     { S_EXPINT, CT_SEEK, 3, 0,250,2000, "Explosion Spam Interval ms", "爆炸刷屏间隔(毫秒)", nullptr, nullptr },
-    { B_EXPNOW, CT_BUTTON, 3, 0,0,0, "Trigger Explosion Burst Now", "立即引爆一轮烟花", nullptr, nullptr },
+    { B_EXPNOW, CT_BUTTON, 3, 0,0,0, "Explosion Fireworks (Digs Ground)", "引爆烟花(会炸地形慎用)", nullptr, nullptr },
     { F_ITEMABUSE, CT_TOGGLE, 3, 1,0,0, "Item & Pickup Abuse", "道具和拾取物滥用", nullptr, nullptr },
 
     // ---- 载具 ----
@@ -166,13 +169,16 @@ static const MenuRow kMenu[] = {
     { F_TURRETAIM, CT_TOGGLE, 4, 1,0,0, "Turret Aimbot", "炮塔自瞄", nullptr, nullptr },
     { F_TANKFIRE, CT_TOGGLE, 4, 1,0,0, "Infinite Cannon Fire (Fast)", "无限炮击秒射", nullptr, nullptr },
     { S_TANKINT, CT_SEEK, 4, 0,120,1000, "Cannon Fire Interval ms", "炮击间隔(毫秒)", nullptr, nullptr },
-    { F_VEHFLY, CT_TOGGLE, 4, 1,0,0, "Vehicle Fly (Hover when idle)", "飞车(悬浮加方向飞行)", nullptr, nullptr },
+    { F_VEHFLY, CT_TOGGLE, 4, 0,0,0, "Vehicle Fly (Hover when idle)", "飞车(悬浮加方向飞行)", nullptr, nullptr },
     { B_VEHTPXYZ, CT_BUTTON, 4, 0,0,0, "Teleport Vehicle to XYZ Input", "载具瞬移到输入坐标", nullptr, nullptr },
     { B_VEHTPFWD, CT_BUTTON, 4, 0,0,0, "Teleport Vehicle Forward 30m", "载具瞬移到前方30米", nullptr, nullptr },
 
     // ---- 地图与网络 ----
     { -1, 0, 5, 0,0,0, "", "", nullptr, nullptr },
     { F_ANTIKICK, CT_TOGGLE, 5, 1,0,0, "Anti-Kick & Rate Guard", "防踢与反检测保护", nullptr, nullptr },
+    { F_DEVID_FAKE, CT_TOGGLE, 5, 0,0,0, "Fake Device ID (Network Report)", "伪造上报设备ID", nullptr, nullptr },
+    { S_DEVID_MODE, CT_SPINNER, 5, 0,0,0, "Device ID Mode", "设备ID模式", "Random Each Match,Custom Fixed", nullptr },
+    { T_DEVID_STR, CT_INPUT, 5, 0,0,0, "Custom Device ID String", "自定义设备ID字符串", nullptr, "" },
     { T_MAPDATA, CT_INPUT, 5, 0,0,0, "Custom Map Data (use ; between rows)", "自定义图数据(行用分号分隔)", nullptr, "" },
     { B_INJECTMAP, CT_BUTTON, 5, 0,0,0, "Inject Custom Map Data", "注入自定义图数据", nullptr, nullptr },
     { T_SPAWNSTR, CT_INPUT, 5, 0,0,0, "Object Name or Name,x,y,z", "物体名 或 名称,x,y,z", nullptr, "House_A" },

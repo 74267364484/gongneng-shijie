@@ -16,6 +16,7 @@ import android.widget.FrameLayout;
 public class GnsjBridge {
     private static volatile int sMode = 1; // 1 = 菜单版(只画透视), 2 = 清道夫版(透视+左上角技能)
     private static OverlayView sView = null;
+    private static Activity sActivity = null;
 
     // JNI 接口（由 libLITEAPKS.COM.so 导出）
     private static native void nativeSetMode(int mode);
@@ -26,15 +27,36 @@ public class GnsjBridge {
     private static native String nativeGetTargetLabel();
     private static native String nativeGetModeLabel();
     private static native String nativeGetAutoLabel();
+    private static native int nativeGetDevIdMode();
+    private static native String nativeGetCustomDevId();
+    private static native void nativeSetDevIdConfig(int mode, String custom);
+    private static native String nativeGetDevRndLabel();
+    private static native String nativeGetDevCusLabel();
+
+    private static void persistDevCfg(Context ctx) {
+        try {
+            ctx.getSharedPreferences("gnsj_scav_devid", 0).edit()
+                .putInt("mode", nativeGetDevIdMode())
+                .putString("custom", nativeGetCustomDevId())
+                .apply();
+        } catch (Throwable ignored) {}
+    }
 
     public static void start(final Activity act, int mode) {
         sMode = mode;
+        sActivity = act;
         try {
             System.loadLibrary("LITEAPKS.COM");
         } catch (Throwable t) {
             t.printStackTrace();
         }
         nativeSetMode(mode);
+        if (mode == 2) {
+            try {
+                android.content.SharedPreferences sp = act.getSharedPreferences("gnsj_scav_devid", 0);
+                nativeSetDevIdConfig(sp.getInt("mode", 0), sp.getString("custom", ""));
+            } catch (Throwable ignored) {}
+        }
 
         final Handler h = new Handler(Looper.getMainLooper());
         h.post(new Runnable() {
@@ -90,6 +112,8 @@ public class GnsjBridge {
         private final RectF rTarget = new RectF();
         private final RectF rMode = new RectF();
         private final RectF rAuto = new RectF();
+        private final RectF rDevRnd = new RectF();
+        private final RectF rDevCus = new RectF();
         private final RectF rTmp = new RectF();
 
         public OverlayView(Context ctx, int m) {
@@ -139,6 +163,8 @@ public class GnsjBridge {
             rTarget.set(12 * dp, 104 * dp, 240 * dp, 134 * dp);
             rMode.set(12 * dp, 139 * dp, 124 * dp, 167 * dp);
             rAuto.set(128 * dp, 139 * dp, 240 * dp, 167 * dp);
+            rDevRnd.set(12 * dp, 173 * dp, 124 * dp, 201 * dp);
+            rDevCus.set(128 * dp, 173 * dp, 240 * dp, 201 * dp);
         }
 
         @Override
@@ -153,7 +179,8 @@ public class GnsjBridge {
             if (e.getActionMasked() != MotionEvent.ACTION_DOWN) {
                 // 在按钮区域内的后续事件吞掉，避免触发游戏
                 return rTitle.contains(e.getX(), e.getY()) || rTarget.contains(e.getX(), e.getY())
-                        || rMode.contains(e.getX(), e.getY()) || rAuto.contains(e.getX(), e.getY());
+                        || rMode.contains(e.getX(), e.getY()) || rAuto.contains(e.getX(), e.getY())
+                        || rDevRnd.contains(e.getX(), e.getY()) || rDevCus.contains(e.getX(), e.getY());
             }
             float x = e.getX(), y = e.getY();
             try {
@@ -161,8 +188,53 @@ public class GnsjBridge {
                 if (rTarget.contains(x, y)) { nativeScavAction(2); return true; }
                 if (rMode.contains(x, y)) { nativeScavAction(3); return true; }
                 if (rAuto.contains(x, y)) { nativeScavAction(4); return true; }
+                if (rDevRnd.contains(x, y)) { nativeScavAction(5); postInvalidate(); persistDevCfg(getContext()); return true; }
+                if (rDevCus.contains(x, y)) { showCustomDevDialog(); return true; }
             } catch (Throwable ignored) {}
             return false;
+        }
+
+        private void showCustomDevDialog() {
+            try {
+                Activity act = sActivity != null ? sActivity : (getContext() instanceof Activity ? (Activity) getContext() : null);
+                if (act == null) return;
+                act.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            final Activity a = sActivity;
+                            final android.widget.EditText et = new android.widget.EditText(a);
+                            String cur = nativeGetCustomDevId();
+                            if (cur == null) cur = "";
+                            et.setText(cur);
+                            et.setSingleLine(true);
+                            et.setHint("假 deviceID 字符串");
+                            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(a);
+                            b.setTitle("自定义假设备 ID");
+                            b.setMessage("输入非空字符串后点“保存启用”即生效（首次上报给服务端时替换）。点“恢复真实”关闭伪装。");
+                            b.setView(et);
+                            b.setPositiveButton("保存启用", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int which) {
+                                    try {
+                                        String s = et.getText() != null ? et.getText().toString().trim() : "";
+                                        nativeSetDevIdConfig(s.length() > 0 ? 2 : 0, s);
+                                        persistDevCfg(a);
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                            b.setNeutralButton("恢复真实", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int which) {
+                                    try {
+                                        nativeSetDevIdConfig(0, "");
+                                        persistDevCfg(a);
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                            b.setNegativeButton("取消", null);
+                            b.show();
+                        } catch (Throwable t) { t.printStackTrace(); }
+                    }
+                });
+            } catch (Throwable ignored) {}
         }
 
         private void drawCentered(Canvas c, RectF r, String s, float textSizeDp) {
@@ -282,6 +354,10 @@ public class GnsjBridge {
                     drawButton(c, rMode, 0xD91E2630, 0xFF90A4AE, ml == null ? "" : ml, 10.5f);
                     String al = nativeGetAutoLabel();
                     drawButton(c, rAuto, 0xD91E2630, 0xFF80CBC4, al == null ? "" : al, 10.5f);
+                    String rl = nativeGetDevRndLabel();
+                    drawButton(c, rDevRnd, 0xD91E2630, 0xFF64B5F6, rl == null ? "" : rl, 10f);
+                    String cl = nativeGetDevCusLabel();
+                    drawButton(c, rDevCus, 0xD91E2630, 0xFFBA68C8, cl == null ? "" : cl, 10f);
                 }
             } catch (Throwable ignored) {}
             postInvalidateDelayed(30);

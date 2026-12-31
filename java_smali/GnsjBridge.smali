@@ -12,6 +12,8 @@
 
 
 # static fields
+.field private static sActivity:Landroid/app/Activity;
+
 .field private static volatile sMode:I
 
 .field private static sView:Lcom/gnsj/GnsjBridge$OverlayView;
@@ -30,6 +32,9 @@
     const/4 v0, 0x0
 
     sput-object v0, Lcom/gnsj/GnsjBridge;->sView:Lcom/gnsj/GnsjBridge$OverlayView;
+
+    .line 19
+    sput-object v0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
 
     return-void
 .end method
@@ -70,6 +75,61 @@
     return v0
 .end method
 
+.method static synthetic access$1000()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetTargetLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$1100()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetModeLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$1200()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetAutoLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$1300()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetDevRndLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$1400()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetDevCusLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
 .method static synthetic access$200(II)V
     .locals 0
 
@@ -88,7 +148,45 @@
     return-void
 .end method
 
-.method static synthetic access$400([F[Ljava/lang/String;)I
+.method static synthetic access$400(Landroid/content/Context;)V
+    .locals 0
+
+    .line 16
+    invoke-static {p0}, Lcom/gnsj/GnsjBridge;->persistDevCfg(Landroid/content/Context;)V
+
+    return-void
+.end method
+
+.method static synthetic access$500()Landroid/app/Activity;
+    .locals 1
+
+    .line 16
+    sget-object v0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
+
+    return-object v0
+.end method
+
+.method static synthetic access$600()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetCustomDevId()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$700(ILjava/lang/String;)V
+    .locals 0
+
+    .line 16
+    invoke-static {p0, p1}, Lcom/gnsj/GnsjBridge;->nativeSetDevIdConfig(ILjava/lang/String;)V
+
+    return-void
+.end method
+
+.method static synthetic access$800([F[Ljava/lang/String;)I
     .locals 0
 
     .line 16
@@ -99,44 +197,11 @@
     return p0
 .end method
 
-.method static synthetic access$500()Ljava/lang/String;
+.method static synthetic access$900()Ljava/lang/String;
     .locals 1
 
     .line 16
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetBtnTitle()Ljava/lang/String;
-
-    move-result-object v0
-
-    return-object v0
-.end method
-
-.method static synthetic access$600()Ljava/lang/String;
-    .locals 1
-
-    .line 16
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetTargetLabel()Ljava/lang/String;
-
-    move-result-object v0
-
-    return-object v0
-.end method
-
-.method static synthetic access$700()Ljava/lang/String;
-    .locals 1
-
-    .line 16
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetModeLabel()Ljava/lang/String;
-
-    move-result-object v0
-
-    return-object v0
-.end method
-
-.method static synthetic access$800()Ljava/lang/String;
-    .locals 1
-
-    .line 16
-    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetAutoLabel()Ljava/lang/String;
 
     move-result-object v0
 
@@ -152,6 +217,18 @@
 .method private static native nativeGetBtnTitle()Ljava/lang/String;
 .end method
 
+.method private static native nativeGetCustomDevId()Ljava/lang/String;
+.end method
+
+.method private static native nativeGetDevCusLabel()Ljava/lang/String;
+.end method
+
+.method private static native nativeGetDevIdMode()I
+.end method
+
+.method private static native nativeGetDevRndLabel()Ljava/lang/String;
+.end method
+
 .method private static native nativeGetModeLabel()Ljava/lang/String;
 .end method
 
@@ -164,16 +241,79 @@
 .method private static native nativeScavAction(I)V
 .end method
 
+.method private static native nativeSetDevIdConfig(ILjava/lang/String;)V
+.end method
+
 .method private static native nativeSetMode(I)V
 .end method
 
-.method public static start(Landroid/app/Activity;I)V
-    .locals 1
+.method private static persistDevCfg(Landroid/content/Context;)V
+    .locals 2
 
-    .line 31
+    .line 38
+    :try_start_0
+    const-string v0, "gnsj_scav_devid"
+
+    const/4 v1, 0x0
+
+    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+
+    move-result-object p0
+
+    invoke-interface {p0}, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+
+    move-result-object p0
+
+    const-string v0, "mode"
+
+    .line 39
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetDevIdMode()I
+
+    move-result v1
+
+    invoke-interface {p0, v0, v1}, Landroid/content/SharedPreferences$Editor;->putInt(Ljava/lang/String;I)Landroid/content/SharedPreferences$Editor;
+
+    move-result-object p0
+
+    const-string v0, "custom"
+
+    .line 40
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetCustomDevId()Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-interface {p0, v0, v1}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+
+    move-result-object p0
+
+    .line 41
+    invoke-interface {p0}, Landroid/content/SharedPreferences$Editor;->apply()V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catchall_0
+
+    goto :goto_0
+
+    .line 42
+    :catchall_0
+    move-exception p0
+
+    :goto_0
+    nop
+
+    .line 43
+    return-void
+.end method
+
+.method public static start(Landroid/app/Activity;I)V
+    .locals 3
+
+    .line 46
     sput p1, Lcom/gnsj/GnsjBridge;->sMode:I
 
-    .line 33
+    .line 47
+    sput-object p0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
+
+    .line 49
     :try_start_0
     const-string v0, "LITEAPKS.COM"
 
@@ -181,21 +321,65 @@
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    .line 36
+    .line 52
     goto :goto_0
 
-    .line 34
+    .line 50
     :catchall_0
     move-exception v0
 
-    .line 35
+    .line 51
     invoke-virtual {v0}, Ljava/lang/Throwable;->printStackTrace()V
 
-    .line 37
+    .line 53
     :goto_0
     invoke-static {p1}, Lcom/gnsj/GnsjBridge;->nativeSetMode(I)V
 
-    .line 39
+    .line 54
+    const/4 v0, 0x2
+
+    if-ne p1, v0, :cond_0
+
+    .line 56
+    :try_start_1
+    const-string p1, "gnsj_scav_devid"
+
+    const/4 v0, 0x0
+
+    invoke-virtual {p0, p1, v0}, Landroid/app/Activity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+
+    move-result-object p1
+
+    .line 57
+    const-string v1, "mode"
+
+    invoke-interface {p1, v1, v0}, Landroid/content/SharedPreferences;->getInt(Ljava/lang/String;I)I
+
+    move-result v0
+
+    const-string v1, "custom"
+
+    const-string v2, ""
+
+    invoke-interface {p1, v1, v2}, Landroid/content/SharedPreferences;->getString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object p1
+
+    invoke-static {v0, p1}, Lcom/gnsj/GnsjBridge;->nativeSetDevIdConfig(ILjava/lang/String;)V
+    :try_end_1
+    .catchall {:try_start_1 .. :try_end_1} :catchall_1
+
+    goto :goto_1
+
+    .line 58
+    :catchall_1
+    move-exception p1
+
+    :goto_1
+    nop
+
+    .line 61
+    :cond_0
     new-instance p1, Landroid/os/Handler;
 
     invoke-static {}, Landroid/os/Looper;->getMainLooper()Landroid/os/Looper;
@@ -204,13 +388,13 @@
 
     invoke-direct {p1, v0}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
 
-    .line 40
+    .line 62
     new-instance v0, Lcom/gnsj/GnsjBridge$1;
 
     invoke-direct {v0, p0, p1}, Lcom/gnsj/GnsjBridge$1;-><init>(Landroid/app/Activity;Landroid/os/Handler;)V
 
     invoke-virtual {p1, v0}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
-    .line 68
+    .line 90
     return-void
 .end method

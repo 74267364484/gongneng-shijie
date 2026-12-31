@@ -387,11 +387,11 @@ static int O_veh_hp=-1, O_veh_lap=-1;
 static int O_pv_cv=-1, O_pv_cvid=-1, O_pv_cvs=-1, O_pv_pc=-1, O_pv_rep=-1, O_pv_rst=-1, O_pv_rrt=-1,
     O_pv_sgv=-1, O_pv_sgs=-1, O_pv_sgt=-1;
 static int O_b_dmg=-1, O_b_rng=-1, O_b_td=-1, O_b_pl=-1;
-static int O_cg_head=-1, O_cg_chest=-1, O_cg_anim=-1;
+static int O_cg_head=-1, O_cg_chest=-1, O_cg_anim=-1, O_cg_ctrlcols=-1;
 static int O_hud_supp=-1, O_hud_vig=-1;
 
 // 方法指针引用
-static MRef M_get_Local, M_pc_SetColliders, M_pc_SafeToDeploy, M_pc_GrenadeInfo;
+static MRef M_get_Local, M_pc_SetColliders, M_pc_SafeToDeploy, M_pc_GrenadeInfo, M_phys_ignorecol;
 static MRef M_tr_getpos, M_tr_setpos, M_tr_fwd, M_tr_right;
 static MRef M_rb_getvel, M_rb_setvel, M_rb_setgrav, M_rb_setpos;
 static MRef M_comp_tr, M_comp_go, M_obj_name;
@@ -525,21 +525,30 @@ static void call_CmdDamage(void* me, uint8_t dmgType, uint8_t wid, uint8_t dmg, 
     }
 }
 
-static void send_custom_kill_packet(const std::vector<std::string>& nameLines, Vec3 boomPos, int weaponId = 0) {
-    if (nameLines.empty()) return;
+// 纯伤害包（绝不进入 2..5 爆炸分支）：dmgType=0 (DamageType.accident)。
+// HandleDamageRPC 在 dmgType=0 分支内按 _target（数字 netId）调 GetPlayerById/GetNpcById 精确找人，
+// 给 ClientKillLogics 传 issuedPlayer=null 直接 health -= dmg*DAMAGE_FACTOR（无友伤检查、不触发 GotHitFrom 位移）；
+// _data 传“非 null 的空字符串”使其 length<1 直接干净 ret，不触发击杀播报聊天、不调用 CreateExplosion、不调用 DeformTerrain。
+static bool send_pure_damage_to(uint32_t targetNetId, uint8_t weaponId = 0, uint8_t dmg = 255, uint8_t isNpcFlag = 0) {
+    if (!targetNetId) return false;
     void* me = local_player();
-    if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr)) return;
-    std::string data;
-    char head[96];
-    snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", boomPos.x, boomPos.y, boomPos.z);
-    data += head;
-    for (auto& ln : nameLines) { data += ln; data += '\n'; }
-    if (data.size() > 12000) return;
-    void* s = p_str_new ? p_str_new(data.c_str()) : nullptr;
-    if (!s) return;
-    // _target = 0 让服务端广播后各客户端 GetPlayerById(0) 得到 null 攻击者
-    // 于是 ClientKillLogics 走无友伤检查、无距离限制、int伤害无上限的 dmgType==5 分支
-    call_CmdDamage(me, 5, (uint8_t)(weaponId & 0xFF), 0, 0, 0, s);
+    if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr) || !p_str_new) return false;
+    void* emptyStr = p_str_new("");
+    if (!emptyStr) return false;
+    call_CmdDamage(me, 0, weaponId, dmg, targetNetId, isNpcFlag, emptyStr);
+    return true;
+}
+
+// 子弹型补压包（dmgType=1 bullet，仅用于已确认疑似锁血的目标）：不进入爆炸分支。
+// 在目标客户端走 ClientKillLogics 子弹分支：扣血 + GotHitFrom 受击反馈（镜头/音效/受击冷却），不挖地形。
+static bool send_bullet_pressure_to(uint32_t targetNetId, uint8_t weaponId = 0, uint8_t isNpcFlag = 0) {
+    if (!targetNetId) return false;
+    void* me = local_player();
+    if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr) || !p_str_new) return false;
+    void* s = p_str_new("1");
+    if (!s) return false;
+    call_CmdDamage(me, 1, weaponId, 255, targetNetId, isNpcFlag, s);
+    return true;
 }
 
 // 爆炸刷屏（纯视觉与物理爆炸，不带伤害行 -> 不杀人只炸地形和特效）
@@ -702,52 +711,144 @@ static std::atomic<bool> g_scav_auto{false};       // 自动连续打击
 static std::vector<std::pair<std::string, float>> g_scav_target_names; // <labelWithDist, dist> 按距离升序
 static long long g_last_scav_fire = 0;
 
+// 抹杀任务（只在 Unity 主线程访问；目标列表 netId 集合供 UI 标签读取时加小锁）
+struct ScavJob {
+    uint32_t netId = 0;
+    void* obj = nullptr;
+    long long startMs = 0, nextFireMs = 0, untilMs = 0, lockUntilMs = 0;
+    long long lastSampleMs = 0;
+    int shotsSent = 0, prevHp = -1, hpRebounds = 0;
+    float movedDist = 0;
+    Vec3 lastPos = {0,0,0};
+    bool inLockMode = false;
+};
+static std::vector<ScavJob> g_scav_jobs;
+static pthread_mutex_t g_scav_lk_mtx = PTHREAD_MUTEX_INITIALIZER;
+static int g_scav_lock_count = 0; // 当前处于锁血强压模式的目标数（供 UI 显示）
+
+static void scav_upsert_and_fire_once(void* targetObj, uint32_t netId) {
+    if (!targetObj || !netId || !valid_obj(targetObj)) return;
+    long long now = now_ms();
+    bool found = false;
+    for (auto& j : g_scav_jobs) {
+        if (j.netId == netId) {
+            found = true;
+            long long ext = j.inLockMode ? 6500 : 1300;
+            if (j.untilMs < now + ext) j.untilMs = now + ext;
+            if (j.inLockMode && j.lockUntilMs < now + 6500) j.lockUntilMs = now + 6500;
+            break;
+        }
+    }
+    if (!found) {
+        ScavJob j;
+        j.netId = netId; j.obj = targetObj;
+        j.startMs = now; j.untilMs = now + 1300; j.nextFireMs = now + 130;
+        j.lastSampleMs = now; j.lastPos = obj_pos(targetObj);
+        j.prevHp = (O_pc_health >= 0) ? rf<int>(targetObj, O_pc_health) : -1;
+        g_scav_jobs.push_back(j);
+    }
+    // 立即先发一轮纯致命伤害（dmgType=0 按 netId，255 伤害，不炸飞不挖坑）
+    if (send_pure_damage_to(netId, 0, 255, 0)) {
+        for (auto& j : g_scav_jobs) if (j.netId == netId) { j.shotsSent++; j.nextFireMs = now + 130; break; }
+    }
+}
+
 static void scav_fire_once() {
     void* me = local_player();
     if (!me) return;
     int scope = g_scav_scope.load();
-    std::vector<std::string> lines;
-    Vec3 boomPos = obj_pos(me);
+    std::vector<TargetCand> players;
+    collect_candidates(players, false, false, scope == 1, false); // scope 1 跳过队友只打敌人
+    if (players.empty()) return;
 
     if (scope == 0) {
-        // 单体：锁定当前选中的目标玩家（若目标失效则退回最近敌人）
-        std::vector<TargetCand> players;
-        collect_candidates(players, false, false, false, false);
-        void* target = nullptr;
+        std::sort(players.begin(), players.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
         int want = g_scav_target_idx.load();
-        // 重新遍历非本地玩家列表，按距离排序保持稳定索引
-        std::vector<TargetCand> sortedP;
-        for (auto& t : players) sortedP.push_back(t);
-        std::sort(sortedP.begin(), sortedP.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
-        if (!sortedP.empty()) {
-            want = ((want % (int)sortedP.size()) + (int)sortedP.size()) % (int)sortedP.size();
-            TargetCand& tc = sortedP[want];
-            target = tc.obj;
-            boomPos = tc.pos;
-        }
-        if (target && valid_obj(target)) {
-            std::string gn = obj_go_name(target);
-            if (!gn.empty()) lines.push_back(gn + ":99999");
-        }
+        want = ((want % (int)players.size()) + (int)players.size()) % (int)players.size();
+        scav_upsert_and_fire_once(players[want].obj, get_netid(players[want].obj));
     } else {
-        // 全体敌人（scope 1，跳过队友）或 全体非本地玩家（scope 2）+ 附带可选 NPC
-        std::vector<TargetCand> cands;
-        collect_candidates(cands, false, false, scope == 1, false);
-        Vec3 sumPos = {0,0,0}; int nPos = 0;
-        for (auto& t : cands) {
-            if (!t.goName.empty()) {
-                lines.push_back(t.goName + ":99999");
-                sumPos = sumPos + t.pos; nPos++;
+        for (auto& t : players) scav_upsert_and_fire_once(t.obj, get_netid(t.obj));
+    }
+}
+
+// 主线程周期推进：先纯伤害打死；若疑似对方本地锁血（血量反复被回满或持续移动不进入重生），进入非地形破坏的强压干扰
+static void scav_tick() {
+    long long now = now_ms();
+    int lockCnt = 0;
+
+    for (size_t i = 0; i < g_scav_jobs.size();) {
+        ScavJob& j = g_scav_jobs[i];
+        if (!valid_obj(j.obj) || get_netid(j.obj) != j.netId) {
+            g_scav_jobs.erase(g_scav_jobs.begin() + i);
+            continue;
+        }
+
+        if (now - j.lastSampleMs >= 100) {
+            Vec3 pos = obj_pos(j.obj);
+            float dx = pos.x - j.lastPos.x, dz = pos.z - j.lastPos.z;
+            j.movedDist += sqrtf(dx*dx + dz*dz);
+            j.lastPos = pos;
+            int hp = (O_pc_health >= 0) ? rf<int>(j.obj, O_pc_health) : -1;
+            float respT = (O_pc_respT >= 0) ? rf<float>(j.obj, O_pc_respT) : 0.0f;
+            uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(j.obj, O_pc_dead) : 0;
+
+            // 我们本地已把血量打到 <=0，但没进入重生计时血量又回满 -> 对方客户端在上报正血量（锁血特征）
+            if (j.prevHp <= 0 && hp > 0 && respT <= 0.01f) j.hpRebounds++;
+            j.prevHp = hp;
+            j.lastSampleMs = now;
+
+            if (!j.inLockMode && now - j.startMs >= 900 && j.shotsSent >= 6) {
+                (void)deadB; (void)hp;
+                bool stillRunning = (j.movedDist > 4.0f);
+                if (j.hpRebounds >= 2 || stillRunning) {
+                    j.inLockMode = true;
+                    j.lockUntilMs = now + 6000;
+                    if (j.untilMs < j.lockUntilMs) j.untilMs = j.lockUntilMs;
+                    logf("Scav target netId=%u suspected local HP-lock, enter pressure mode 6s (rebounds=%d, moved=%.1f)", j.netId, j.hpRebounds, j.movedDist);
+                }
+            }
+            // 若目标进入正常重生计时（已被打死），立刻退出强压并停止本轮打击
+            if (respT > 0.05f) {
+                if (j.inLockMode) j.inLockMode = false;
+                g_scav_jobs.erase(g_scav_jobs.begin() + i);
+                continue;
             }
         }
-        if (nPos > 0) boomPos = sumPos * (1.0f / nPos);
+
+        bool active = g_scav_auto.load() || (now < j.untilMs);
+        if (active && now >= j.nextFireMs) {
+            if (j.inLockMode && (g_scav_auto.load() || now < j.lockUntilMs)) {
+                // 强压模式：交替发送纯伤害（dmgType=0）与子弹受击反馈包（dmgType=1，GotHitFrom），全程 0 爆炸 0 挖坑
+                if ((j.shotsSent & 1) == 0) send_pure_damage_to(j.netId, 0, 255, 0);
+                else send_bullet_pressure_to(j.netId, 0, 0);
+                j.nextFireMs = now + 110;
+            } else {
+                send_pure_damage_to(j.netId, 0, 255, 0);
+                j.nextFireMs = now + 130;
+            }
+            j.shotsSent++;
+        }
+
+        bool expired = !g_scav_auto.load() && now >= j.untilMs && now >= j.lockUntilMs;
+        if (expired) {
+            g_scav_jobs.erase(g_scav_jobs.begin() + i);
+            continue;
+        }
+        if (j.inLockMode) lockCnt++;
+        i++;
     }
 
-    // 连发 3 波致命打击 + 爆炸物理冲击（即便目标客户端有锁血，也会在其位置连续产生爆炸推力，让其无法正常游戏）
-    if (!lines.empty()) {
-        for (int k = 0; k < 3; k++) send_custom_kill_packet(lines, boomPos, 0);
+    pthread_mutex_lock(&g_scav_lk_mtx);
+    g_scav_lock_count = lockCnt;
+    pthread_mutex_unlock(&g_scav_lk_mtx);
+}
+
+static void scav_stop_all_jobs_soon() {
+    long long lim = now_ms() + 200;
+    for (auto& j : g_scav_jobs) {
+        if (j.untilMs > lim) j.untilMs = lim;
+        if (j.lockUntilMs > lim) j.lockUntilMs = lim;
     }
-    // 纯抹杀模式：没有目标时不做任何额外动作（不炸自己、不刷地形）
 }
 
 // ---------------- ESP 快照 ----------------
@@ -1015,44 +1116,34 @@ static void teleport_local(Vec3 p) {
     }
 }
 
+// 纯伤害群杀：只对每个目标 netId 发送 dmgType=0 纯伤害包（不挖地形、不在自己头顶爆炸、不炸飞任何人）
 static void do_mass_kill(bool includeAllNonLocal) {
     void* me = local_player();
     if (!me) return;
-    std::vector<std::string> lines;
-    Vec3 sumPos = obj_pos(me);
-    int n = 0;
-    void* d = dict_players();
-    each_dict(d, [&](void* k, void* v) -> bool {
+    std::vector<std::pair<uint32_t, uint8_t>> victims; // <netId, isNpcFlag>
+    each_dict(dict_players(), [&](void* k, void* v) -> bool {
         if (!valid_obj(v) || v == me) return true;
         if (!includeAllNonLocal && same_team(me, v)) return true;
-        std::string gn = obj_go_name(v);
-        if (!gn.empty()) {
-            lines.push_back(gn + ":99999");
-            sumPos = sumPos + obj_pos(v); n++;
-        }
+        uint32_t nid = get_netid(v);
+        if (nid) victims.push_back({nid, 0});
         return true;
     });
-    if (g_on[F_AOE_NPC].load()) {
+    if (g_on[F_AOE_NPC].load() || includeAllNonLocal) {
         each_dict(dict_npcs(), [&](void* k, void* v) -> bool {
             if (!valid_obj(v)) return true;
             if (rf<int>(v, O_npc_hp) <= 0) return true;
-            std::string gn = obj_go_name(v);
-            if (!gn.empty()) lines.push_back(gn + ":99999");
+            uint32_t nid = get_netid(v);
+            if (nid) victims.push_back({nid, 1});
             return true;
         });
     }
-    if (g_on[F_AOE_VEH].load() || includeAllNonLocal) {
-        each_dict(dict_vehicles(), [&](void* k, void* v) -> bool {
-            if (!valid_obj(v)) return true;
-            std::string gn = obj_go_name(v);
-            if (!gn.empty()) lines.push_back(gn + ":99999");
-            return true;
-        });
+    int sent = 0;
+    for (int round = 0; round < 2; round++) {
+        for (auto& p : victims) {
+            if (send_pure_damage_to(p.first, 0, 255, p.second)) sent++;
+        }
     }
-    if (!lines.empty()) {
-        Vec3 p = obj_pos(me); p.y += 2.0f;
-        send_custom_kill_packet(lines, p, 0);
-    }
+    logf("do_mass_kill(pure dmgType=0): victims=%zu packets=%d (no explosion, no terrain deform)", victims.size(), sent);
 }
 
 // 给本地玩家当前背包加入一把指定型号的武器
@@ -1354,6 +1445,114 @@ static void exec_button(int id) {
 
 
 
+// ---------------- 设备 ID 上报伪装（菜单版与清道夫版共用；拦截 CmdSyncPlayersData 第 3 个参数） ----------------
+static std::atomic<int> g_devid_mode{0}; // 0=关闭(真实ID) 1=每局随机假ID 2=自定义固定假ID（清道夫版直接使用；菜单版同步映射到菜单控件）
+static std::string g_devid_custom;
+static pthread_mutex_t g_devid_mtx = PTHREAD_MUTEX_INITIALIZER;
+static void (*o_CmdSyncPlayersData)(void*, void*, int, void*, const void*) = nullptr;
+
+static uint64_t g_rng_state = 0;
+static uint64_t next_rand64() {
+    if (!g_rng_state) {
+        g_rng_state = (uint64_t)now_ms() ^ ((uint64_t)getpid() << 32) ^ 0x9E3779B97F4A7C15ULL;
+    }
+    uint64_t x = g_rng_state;
+    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    g_rng_state = x;
+    return x;
+}
+static std::string make_rand_hex32() {
+    static const char* hx = "0123456789abcdef";
+    std::string s; s.reserve(32);
+    uint64_t a = next_rand64(), b = next_rand64();
+    for (int i = 0; i < 16; i++) { s.push_back(hx[(a >> (i * 4)) & 0xF]); s.push_back(hx[(b >> (i * 4)) & 0xF]); }
+    return s;
+}
+static std::string sanitize_devid(const std::string& in) {
+    std::string out; out.reserve(in.size());
+    for (char c : in) {
+        if (c == '/' || c == '|' || c == '<' || c == '>' || c == '*') continue;
+        if ((unsigned char)c < 0x20 || c == 0x7f) continue;
+        out.push_back(c);
+    }
+    size_t a = out.find_first_not_of(" \t\r\n"), b = out.find_last_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    out = out.substr(a, b - a + 1);
+    if (out.size() > 64) out = out.substr(0, 64);
+    if (out == "n/a" || out == "null") return "";
+    return out;
+}
+
+static bool get_devid_config(bool& randomMode, std::string& customStr) {
+#if MODE_SCAV
+    pthread_mutex_lock(&g_devid_mtx);
+    int m = g_devid_mode.load();
+    customStr = g_devid_custom;
+    pthread_mutex_unlock(&g_devid_mtx);
+    randomMode = (m == 1);
+    return m != 0;
+#else
+    randomMode = (g_int[S_DEVID_MODE].load() != 1);
+    customStr = get_gstr(T_DEVID_STR);
+    return g_on[F_DEVID_FAKE].load();
+#endif
+}
+
+static void set_devid_config(int mode, const std::string& custom) {
+    if (mode < 0 || mode > 2) mode = 0;
+    pthread_mutex_lock(&g_devid_mtx);
+    g_devid_mode.store(mode);
+    g_devid_custom = custom;
+    pthread_mutex_unlock(&g_devid_mtx);
+#if !MODE_SCAV
+    g_on[F_DEVID_FAKE].store(mode != 0);
+    g_int[S_DEVID_MODE].store(mode == 2 ? 1 : 0);
+    set_gstr(T_DEVID_STR, custom);
+#endif
+}
+
+static void toggle_scav_random_devid() {
+    pthread_mutex_lock(&g_devid_mtx);
+    int cur = g_devid_mode.load();
+    int nv = (cur == 1) ? 0 : 1;
+    g_devid_mode.store(nv);
+    pthread_mutex_unlock(&g_devid_mtx);
+    logf("Scav random fake deviceID toggled -> %s (takes effect for new player object / next match)", nv == 1 ? "ON" : "OFF");
+}
+
+static std::string g_match_fake_id;
+static void* g_match_fake_owner = nullptr;
+
+static void h_CmdSyncPlayersData(void* self, void* nameStr, int clsIdx, void* devStr, const void* m) {
+    void* outDev = devStr;
+    bool randomMode = true; std::string customRaw;
+    if (get_devid_config(randomMode, customRaw) && p_str_new) {
+        std::string chosen;
+        if (randomMode) {
+            // 同一个 PlayerControl 网络对象本局内用同一个随机串，换新对象（新一局/重连）重新随机
+            if (!self || self != g_match_fake_owner || g_match_fake_id.empty()) {
+                g_match_fake_id = make_rand_hex32();
+                g_match_fake_owner = self;
+            }
+            chosen = g_match_fake_id;
+        } else {
+            chosen = sanitize_devid(customRaw);
+            if (chosen.empty()) chosen = make_rand_hex32(); // 防止空/n/a 被服务端写成 "null"
+        }
+        void* s = chosen.empty() ? nullptr : p_str_new(chosen.c_str());
+        if (s) {
+            outDev = s;
+            static void* s_lastLoggedObj = nullptr;
+            static std::string s_lastLoggedVal;
+            if (s_lastLoggedObj != self || s_lastLoggedVal != chosen) {
+                s_lastLoggedObj = self; s_lastLoggedVal = chosen;
+                logf("CmdSyncPlayersData deviceID spoofed -> %s (mode=%s cls=%d)", chosen.c_str(), randomMode ? "random" : "custom", clsIdx);
+            }
+        }
+    }
+    if (o_CmdSyncPlayersData) o_CmdSyncPlayersData(self, nameStr, clsIdx, outDev, m);
+}
+
 // ---------------- Hooks ----------------
 // Dobby 对返回值 int 的函数用对应签名
 static int h_il2cpp_init_wrap(const char* name) {
@@ -1361,6 +1560,21 @@ static int h_il2cpp_init_wrap(const char* name) {
     g_il2cpp_inited.store(true);
     logf("il2cpp_init finished, r=%d", r);
     return r;
+}
+
+static void* s_col_off_target = nullptr;
+static std::vector<std::pair<void*, void*>> s_mc_pairs;
+static void* get_ctrl_capsule(void* playerObj) {
+    if (!playerObj || O_pc_cg < 0 || O_cg_ctrlcols < 0) return nullptr;
+    void* cg = rf<void*>(playerObj, O_pc_cg);
+    if (!valid_obj(cg)) return nullptr;
+    void* list = rf<void*>(cg, O_cg_ctrlcols);
+    if (!valid_obj(list)) return nullptr;
+    void* items = *(void**)((char*)list + 16);
+    int size = *(int*)((char*)list + 24);
+    if (!items || size <= 0) return nullptr;
+    void* cap = *(void**)((char*)items + 32);
+    return valid_obj(cap) ? cap : nullptr;
 }
 
 static void h_PC_Update(void* self, const void* m) {
@@ -1434,107 +1648,64 @@ static void h_PC_Update(void* self, const void* m) {
         }
     }
 
-    // 移动状态处理（碰撞器开关恢复）
+    // 移动状态处理（碰撞体开关精确绑定对象，关开关立即恢复，不依赖跨实例共享布尔误判）
     bool noclip = g_on[F_WALLCLIP].load() || g_on[F_SINK].load();
-    if (noclip != g_prev_noclip || (noclip && now_ms() - g_last_colliders_set > 500)) {
-        g_last_colliders_set = now_ms();
-        if (M_pc_SetColliders.ptr) {
-            ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(self, !noclip, M_pc_SetColliders.mi);
+    if (noclip) {
+        if (s_col_off_target && s_col_off_target != self) {
+            if (valid_obj(s_col_off_target) && M_pc_SetColliders.ptr)
+                ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(s_col_off_target, true, M_pc_SetColliders.mi);
+            s_col_off_target = nullptr;
         }
-        g_prev_noclip = noclip;
-    }
-    // 穿模型：禁用其它玩家的碰撞体（不碰自己的地面碰撞）
-    if (g_on[F_MODELCLIP].load()) {
-        long long t = now_ms();
-        if (t - g_last_modelclip > 1000) {
-            g_last_modelclip = t;
-            each_dict(dict_players(), [&](void* k, void* v) -> bool {
-                if (valid_obj(v) && v != me && M_pc_SetColliders.ptr)
-                    ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(v, false, M_pc_SetColliders.mi);
-                return true;
-            });
+        if (M_pc_SetColliders.ptr && (!s_col_off_target || now_ms() - g_last_colliders_set > 500)) {
+            g_last_colliders_set = now_ms();
+            ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(self, false, M_pc_SetColliders.mi);
+            s_col_off_target = self;
         }
-        g_prev_modelclip = true;
-    } else if (g_prev_modelclip) {
-        g_prev_modelclip = false;
-        each_dict(dict_players(), [&](void* k, void* v) -> bool {
-            if (valid_obj(v) && v != me && M_pc_SetColliders.ptr)
-                ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(v, true, M_pc_SetColliders.mi);
-            return true;
-        });
+    } else if (s_col_off_target) {
+        if (valid_obj(s_col_off_target) && M_pc_SetColliders.ptr)
+            ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(s_col_off_target, true, M_pc_SetColliders.mi);
+        s_col_off_target = nullptr;
     }
 
-    // 重生定点覆盖（RpcRespawn 触发后前 45 帧锁定坐标）
-    if (g_respawn_override_frames > 0) {
-        g_respawn_override_frames--;
-        Vec3 p = g_respawn_override_pos;
-        obj_set_pos(self, p);
-        void* rb = rf<void*>(self, O_pc_rigid);
-        rb_set_vel(rb, {0, 0, 0});
-    }
-
-    // 载具功能（本地玩家驾驶载具时）
-    void* pv = rf<void*>(self, O_pc_pv);
-    if (valid_obj(pv)) {
-        void* veh = rf<void*>(pv, O_pv_cv);
-        long long t = now_ms();
-        if (valid_obj(veh)) {
-            if (g_on[F_INSTREPAIR].load()) {
-                if (t - g_last_repair > 800) {
-                    g_last_repair = t;
-                    if (M_veh_Repair.ptr) ((void (*)(void*, int, const void*))M_veh_Repair.ptr)(veh, 9999, M_veh_Repair.mi);
-                    wf<uint8_t>(pv, O_pv_rep, 0);
-                    wf<float>(pv, O_pv_rst, 0.0f);
-                    wf<float>(pv, O_pv_rrt, 0.0f);
+    // 穿人模式：只对“我的物理胶囊 vs 其它玩家物理胶囊”忽略碰撞（Physics.IgnoreCollision），完全不碰地面碰撞；
+    // 开关关闭或目标变化时逐对恢复 IgnoreCollision(..., false)。绝不调用 SetPlayerColliders 禁用别人的地面胶囊。
+    if (g_on[F_MODELCLIP].load() && M_phys_ignorecol.ptr) {
+        void* myCap = get_ctrl_capsule(self);
+        if (myCap) {
+            long long t = now_ms();
+            if (s_mc_pairs.empty() || t - g_last_modelclip > 800) {
+                g_last_modelclip = t;
+                std::vector<void*> curCaps;
+                each_dict(dict_players(), [&](void* k, void* v) -> bool {
+                    if (valid_obj(v) && v != me) { void* c = get_ctrl_capsule(v); if (c) curCaps.push_back(c); }
+                    return true;
+                });
+                for (auto it = s_mc_pairs.begin(); it != s_mc_pairs.end();) {
+                    bool still = (it->first == myCap);
+                    if (still) { bool inCur = false; for (void* c : curCaps) if (c == it->second) { inCur = true; break; } still = inCur; }
+                    if (!still) {
+                        ((void (*)(void*, void*, bool, const void*))M_phys_ignorecol.ptr)(it->first, it->second, false, M_phys_ignorecol.mi);
+                        it = s_mc_pairs.erase(it);
+                    } else ++it;
                 }
-            }
-            if (g_on[F_TANKFIRE].load()) {
-                int interval = g_int[S_TANKINT].load();
-                if (interval < 80) interval = 80;
-                if (t - g_last_tankfire >= interval) {
-                    g_last_tankfire = t;
-                    int seat = rf<int>(pv, O_pv_cvs);
-                    if (M_veh_LocalShoot.ptr) ((void (*)(void*, int, const void*))M_veh_LocalShoot.ptr)(veh, seat, M_veh_LocalShoot.mi);
-                    if (M_pv_CmdVehShoot.ptr) {
-                        uint32_t cvid = rf<uint32_t>(pv, O_pv_cvid);
-                        ((void (*)(void*, uint32_t, int, const void*))M_pv_CmdVehShoot.ptr)(pv, cvid, seat, M_pv_CmdVehShoot.mi);
+                for (void* c : curCaps) {
+                    bool has = false; for (auto& pr : s_mc_pairs) if (pr.second == c) { has = true; break; }
+                    if (!has) {
+                        ((void (*)(void*, void*, bool, const void*))M_phys_ignorecol.ptr)(myCap, c, true, M_phys_ignorecol.mi);
+                        s_mc_pairs.push_back({myCap, c});
                     }
                 }
             }
-            if (g_on[F_TURRETAIM].load()) {
-                Vec3 wp, dc;
-                if (find_aim_target(wp, dc, nullptr, nullptr) && O_veh_lap >= 0) {
-                    // 写入载具本地瞄准点字段（Vector3）
-                    memcpy((char*)veh + O_veh_lap, &wp, sizeof(Vec3));
-                }
-            }
         }
-        // 飞车重力切换
-        bool vehfly = g_on[F_VEHFLY].load();
-        if (vehfly != g_prev_vehfly) {
-            if (valid_obj(veh) && M_veh_GetRb.ptr) {
-                void* vrb = ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi);
-                rb_set_grav(vrb, !vehfly);
-            }
-            g_prev_vehfly = vehfly;
+    } else if (!s_mc_pairs.empty()) {
+        if (M_phys_ignorecol.ptr) {
+            for (auto& pr : s_mc_pairs)
+                ((void (*)(void*, void*, bool, const void*))M_phys_ignorecol.ptr)(pr.first, pr.second, false, M_phys_ignorecol.mi);
         }
+        s_mc_pairs.clear();
+        g_last_modelclip = 0;
     }
 
-    // 标记允许跨职业字符串
-    if (g_on[F_CROSSCLASS].load() && valid_obj(pcb)) {
-        void* list = rf<void*>(pcb, O_pcb_inv);
-        each_list(list, [&](void* item, int) {
-            if (!valid_obj(item)) return;
-            void* wp = rf<void*>(item, O_ii_w);
-            if (valid_obj(wp) && O_w_cls >= 0) {
-                void* cur = rf<void*>(wp, O_w_cls);
-                std::string s = u16_to_utf8(cur, 128);
-                if (s.find("scout") == std::string::npos || s.find("tanker") == std::string::npos) {
-                    if (p_str_new) wf<void*>(wp, O_w_cls, p_str_new("assault,medic,support,scout,tanker"));
-                }
-            }
-        });
-    }
 }
 
 static void h_PC_LateUpdate(void* self, const void* m) {
@@ -1686,12 +1857,14 @@ static void h_PC_RpcRespawn(void* self, void* str, uint32_t veh, const void* m) 
             g_respawn_override_pos = p;
             g_respawn_override_frames = 45;
         }
-    } else if (g_on[F_AIRRES].load() && O_pc_cpos >= 0) {
-        Vec3 cp = rf<Vec3>(self, O_pc_cpos);
+    } else if (g_on[F_AIRRES].load()) {
+        // 只读当前重生位置临时抬高 80m，绝不写 choosenSpawnPos 原字段（关闭开关不会留下被累加抬高的复活点）
+        Vec3 cp = obj_pos(self);
         cp.y += 80.0f;
-        wf<Vec3>(self, O_pc_cpos, cp);
         g_respawn_override_pos = cp;
         g_respawn_override_frames = 30;
+    } else {
+        g_respawn_override_frames = 0;
     }
 }
 
@@ -1736,29 +1909,16 @@ static void h_CmdDamage(void* self, uint8_t dmgType, uint8_t weaponID, uint8_t d
     }
     if (o_CmdDamage) o_CmdDamage(self, dmgType, weaponID, outDmg, target, isNPC, data, m);
 
-    // 秒杀附加包：普通子弹(非群伤包)命中目标时，发送一发 dmgType=5 的伤害以彻底秒掉（防倍率被服务端/其它客户端缩放）
+    // 秒杀附加纯伤害包：普通子弹(dmgType<2)命中时按目标 netId 补发一发 dmgType=0 纯伤害（不爆炸不挖地形）
     if (isMine && g_core_ready.load() && g_on[F_ONEHIT].load()) {
-        if (dmgType != 5 && dmgType != 3 && target != 0 && target != get_netid(me)) {
-            // 找目标的 gameObject.name
-            std::string gn;
-            Vec3 tPos = obj_pos(me);
-            void* tp = (M_pm_GetById.ptr) ? ((void* (*)(uint32_t, const void*))M_pm_GetById.ptr)(target, M_pm_GetById.mi) : nullptr;
-            if (valid_obj(tp)) {
-                gn = obj_go_name(tp);
-                tPos = obj_pos(tp);
-            } else {
-                void* tn = (M_nm_GetById.ptr) ? ((void* (*)(uint32_t, const void*))M_nm_GetById.ptr)(target, M_nm_GetById.mi) : nullptr;
-                if (valid_obj(tn)) { gn = obj_go_name(tn); tPos = obj_pos(tn); }
-            }
-            if (!gn.empty()) {
-                std::vector<std::string> lns;
-                lns.push_back(gn + ":9999");
-                // 直接调跳板 o_CmdDamage 避免重入本 hook
-                std::string dataStr;
-                char head[64]; snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", tPos.x, tPos.y, tPos.z);
-                dataStr = head + lns[0] + "\n";
-                void* s = p_str_new(dataStr.c_str());
-                if (s) o_CmdDamage(self, 5, weaponID, 0, 0, 0, s, M_pc_CmdDmg.mi);
+        if (dmgType < 2 && target != 0 && target != get_netid(me)) {
+            static std::unordered_map<uint32_t, long long> s_fin_cd;
+            long long now = now_ms();
+            long long& last = s_fin_cd[target];
+            if (now - last >= 100) {
+                last = now;
+                if (s_fin_cd.size() > 256) s_fin_cd.clear();
+                send_pure_damage_to(target, weaponID, 255, isNPC);
             }
         }
     }
@@ -2270,7 +2430,7 @@ static void do_main_init(void* anyPlayer) {
     O_b_dmg = FO(c_bullet, "damage"); O_b_rng = FO(c_bullet, "range"); O_b_td = FO(c_bullet, "traveledDist");
     O_b_pl = FO(c_bullet, "_myPlayer");
 
-    O_cg_head = FO(c_cg, "headBone"); O_cg_chest = FO(c_cg, "chestBone"); O_cg_anim = FO(c_cg, "characterAnimator");
+    O_cg_head = FO(c_cg, "headBone"); O_cg_chest = FO(c_cg, "chestBone"); O_cg_anim = FO(c_cg, "characterAnimator"); O_cg_ctrlcols = FO(c_cg, "controllerColliders");
     O_hud_supp = FO(c_hud, "suppressAmount"); O_hud_vig = FO(c_hud, "vignetteAmount");
 
     // 日志确认关键字段偏移非 -1
@@ -2335,6 +2495,7 @@ static void do_main_init(void* anyPlayer) {
     M_text_getfont = RM(c_text, "get_font", 0);
     M_text_gettext = RM(c_text, "get_text", 0);
     M_gu_vecstr = RM(find_class("", "GameUtility"), "GetVectorString", 2);
+    M_phys_ignorecol = RM(find_class("UnityEngine", "Physics"), "IgnoreCollision", 3);
 
     g_stage = 11;
 #if !MODE_SCAV
@@ -2362,8 +2523,10 @@ static void do_main_init(void* anyPlayer) {
     HOOKM(c_bullet, "FixedUpdate", 0, h_Bullet_FixedUpdate, o_Bullet_FixedUpdate);
     HOOKM(c_pv, "CmdSyncWeaponAim", 3, h_PV_CmdSyncWeaponAim, o_PV_CmdSyncWeaponAim);
     HOOKM(c_pv, "ServerSeatedIn", 2, h_PV_ServerSeatedIn, o_PV_ServerSeatedIn);
-
 #endif
+
+    // 设备 ID 上报伪装 hook（4 个版本都装；默认关闭时纯透传不改任何参数，开启后才替换第 3 个参数 _deviceID）
+    HOOKM(c_pc, "CmdSyncPlayersData", 3, h_CmdSyncPlayersData, o_CmdSyncPlayersData);
 
 #if ENABLE_ZH
     init_zh_maps();
@@ -2406,7 +2569,12 @@ static void h_EventSystemUpdate(void* self, const void* m) {
             if (sub == 1) { g_last_scav_fire = now_ms(); scav_fire_once(); }
             else if (sub == 2) { g_scav_target_idx.fetch_add(1); }
             else if (sub == 3) { g_scav_scope.store((g_scav_scope.load() + 1) % 3); }
-            else if (sub == 4) { g_scav_auto.store(!g_scav_auto.load()); }
+            else if (sub == 4) {
+                bool nv = !g_scav_auto.load();
+                g_scav_auto.store(nv);
+                if (!nv) scav_stop_all_jobs_soon();
+            }
+            else if (sub == 5) { toggle_scav_random_devid(); }
             continue;
         }
         exec_button(a);
@@ -2447,9 +2615,10 @@ static void h_EventSystemUpdate(void* self, const void* m) {
             }
         }
     }
-    if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 180) {
+    if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 220) {
         g_last_scav_fire = t; scav_fire_once();
     }
+    if (g_mode == 2) scav_tick();
 #if ENABLE_ZH
     if (t - lastZhScan >= 1200) {
         lastZhScan = t;
@@ -2568,6 +2737,10 @@ static std::string compute_target_label() {
                 name = g_scav_target_names[idx].first;
             }
             pthread_mutex_unlock(&g_esp_mtx);
+            pthread_mutex_lock(&g_scav_lk_mtx);
+            int lc = g_scav_lock_count;
+            pthread_mutex_unlock(&g_scav_lk_mtx);
+            if (lc > 0) name += (MENU_ZH ? " [强压中]" : " [PRESS]");
             return std::string(MENU_ZH ? "目标: " : "Target: ") + name;
         } else if (scope == 1) {
             return MENU_ZH ? "范围: 全体敌人" : "Scope: All Enemies";
@@ -2641,6 +2814,53 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetModeLabel
     if (MENU_ZH) s = (sc == 0) ? "范围:单体" : (sc == 1 ? "范围:敌全" : "范围:全人");
     else s = (sc == 0) ? "Mode:1" : (sc == 1 ? "Mode:Foes" : "Mode:All");
     return env->NewStringUTF(s);
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeGetDevIdMode(JNIEnv*, jclass) {
+#if MODE_SCAV
+    return g_devid_mode.load();
+#else
+    if (!g_on[F_DEVID_FAKE].load()) return 0;
+    return (g_int[S_DEVID_MODE].load() == 1) ? 2 : 1;
+#endif
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetCustomDevId(JNIEnv* env, jclass) {
+#if MODE_SCAV
+    pthread_mutex_lock(&g_devid_mtx);
+    std::string s = g_devid_custom;
+    pthread_mutex_unlock(&g_devid_mtx);
+#else
+    std::string s = get_gstr(T_DEVID_STR);
+#endif
+    return env->NewStringUTF(s.c_str());
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSetDevIdConfig(JNIEnv* env, jclass, jint mode, jstring jstr) {
+    std::string s;
+    if (jstr) {
+        const char* cs = env->GetStringUTFChars(jstr, nullptr);
+        if (cs) { s = cs; env->ReleaseStringUTFChars(jstr, cs); }
+    }
+    set_devid_config((int)mode, s);
+    logf("DevID config set via UI: mode=%d customLen=%zu", mode, s.size());
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetDevRndLabel(JNIEnv* env, jclass) {
+    bool rndOn = false;
+#if MODE_SCAV
+    rndOn = (g_devid_mode.load() == 1);
+#else
+    rndOn = g_on[F_DEVID_FAKE].load() && g_int[S_DEVID_MODE].load() != 1;
+#endif
+    const char* t = rndOn ? (MENU_ZH ? "随机假ID: 开" : "RndID: ON") : (MENU_ZH ? "随机假ID: 关" : "RndID: OFF");
+    return env->NewStringUTF(t);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetDevCusLabel(JNIEnv* env, jclass) {
+    bool cusOn = false;
+#if MODE_SCAV
+    cusOn = (g_devid_mode.load() == 2);
+#else
+    cusOn = g_on[F_DEVID_FAKE].load() && g_int[S_DEVID_MODE].load() == 1;
+#endif
+    const char* t = cusOn ? (MENU_ZH ? "自定义ID: 开" : "CusID: ON") : (MENU_ZH ? "自定义ID" : "Custom ID");
+    return env->NewStringUTF(t);
 }
 extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetAutoLabel(JNIEnv* env, jclass) {
     bool a = g_scav_auto.load();
