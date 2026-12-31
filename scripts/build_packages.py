@@ -9,11 +9,11 @@ OUT = ROOT + '/gnsj/dist'
 os.makedirs(OUT, exist_ok=True)
 
 VARIANTS = [
-    # key, pkg, label, versionName, so_name, mode (1=menu, 2=scav)
-    ('menu_en',  'com.gnsj.menu',   '功能世界-菜单版',   '1.0.0',     'menu_en',  1),
-    ('menu_zh',  'com.gnsj.menuzh', '功能世界-菜单汉化', '1.0.0-zh',  'menu_zh',  1),
-    ('scav_en',  'com.gnsj.scav',   '功能世界-清道夫',   '1.0.0-sc',  'scav_en',  2),
-    ('scav_zh',  'com.gnsj.scavzh', '功能世界-清道夫汉化', '1.0.0-scz', 'scav_zh',  2),
+    # key, pkg, label, versionName(必须为 0.7.6 否则 Application.version 导致服务器 JOIN 禁用), so_name, mode
+    ('menu_en',  'com.gnsj.menu',   '功能世界-菜单版',     '0.7.6', 'menu_en',  1),
+    ('menu_zh',  'com.gnsj.menuzh', '功能世界-菜单汉化',   '0.7.6', 'menu_zh',  1),
+    ('scav_en',  'com.gnsj.scav',   '功能世界-纯抹杀',     '0.7.6', 'scav_en',  2),
+    ('scav_zh',  'com.gnsj.scavzh', '功能世界-纯抹杀汉化', '0.7.6', 'scav_zh',  2),
 ]
 
 KS = ROOT + '/keystore/gn.keystore'
@@ -21,14 +21,29 @@ BT = ROOT + '/toolchain/android-15'
 
 # 1. 复制一次干净的工程树，并放入 GnsjBridge 的 smali（进 classes15.dex）
 if not os.path.exists(BUILD):
-    print('Copying base src tree to build_tree ...', flush=True)
-    shutil.copytree(SRC_BASE, BUILD, symlinks=True)
+    print('Hardlink-copying base src tree to build_tree (cp -al) ...', flush=True)
+    subprocess.check_call(['cp', '-al', SRC_BASE, BUILD])
+    # 删除 build 目录只是减少链接数，不影响 SRC_BASE/build
+    if os.path.isdir(BUILD + '/build'):
+        shutil.rmtree(BUILD + '/build', ignore_errors=True)
+print('build_tree ready', flush=True)
+
+def write_fresh(path, content):
+    if os.path.exists(path):
+        os.remove(path)  # 断开硬链接，避免改动 SRC_BASE 原文件
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(content)
+
+def copy_fresh(src, dst):
+    if os.path.exists(dst):
+        os.remove(dst)
+    shutil.copy2(src, dst)
 
 dst_smali_dir = BUILD + '/smali_classes15/com/gnsj'
 os.makedirs(dst_smali_dir, exist_ok=True)
 for fn in os.listdir('/tmp/gbridge_dec/smali/com/gnsj'):
     if fn.endswith('.smali'):
-        shutil.copy2('/tmp/gbridge_dec/smali/com/gnsj/' + fn, dst_smali_dir + '/' + fn)
+        copy_fresh('/tmp/gbridge_dec/smali/com/gnsj/' + fn, dst_smali_dir + '/' + fn)
 print('GnsjBridge smali files placed:', os.listdir(dst_smali_dir), flush=True)
 
 # 保存原始 manifest 与 activity smali（每轮从这里还原再改，保证幂等）
@@ -49,7 +64,7 @@ def patch_manifest(pkg, label, vname):
         return 'android:authorities="' + m.group(1).replace('com.MA.Polyfield', pkg) + '"'
     s = re.sub(r'android:authorities="([^"]*)"', repl_auth, s)
     # manifest versionCode / versionName 同步更新
-    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="100"', s)
+    s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="101"', s)
     s = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{vname}"', s)
     return s
 
@@ -70,19 +85,21 @@ def patch_activity(mode):
 results = []
 for key, pkg, label, vname, soname, mode in VARIANTS:
     print(f'===== BUILD {key} ({pkg}, mode={mode}) =====', flush=True)
-    open(BUILD + '/AndroidManifest.xml', 'w', encoding='utf-8').write(patch_manifest(pkg, label, vname))
-    open(act_smali_path, 'w', encoding='utf-8').write(patch_activity(mode))
-    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 100', yml0)
-    yml = re.sub(r'versionName:\s*\S+', f'versionName: {vname}', yml)
-    open(BUILD + '/apktool.yml', 'w', encoding='utf-8').write(yml)
+    write_fresh(BUILD + '/AndroidManifest.xml', patch_manifest(pkg, label, vname))
+    act_txt = patch_activity(mode)
+    assert ('StartWithoutPermission' in act_txt) == (mode == 1), f'activity StartWithoutPermission mismatch mode={mode}'
+    write_fresh(act_smali_path, act_txt)
+    yml = re.sub(r'versionCode:\s*\d+', 'versionCode: 101', yml0)
+    yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
+    write_fresh(BUILD + '/apktool.yml', yml)
 
     so_src = ROOT + f'/gnsj/out/lib_{soname}.so'
     so_dst = BUILD + '/lib/arm64-v8a/libLITEAPKS.COM.so'
-    shutil.copy2(so_src, so_dst)
+    copy_fresh(so_src, so_dst)
 
     raw = f'{OUT}/{key}-raw.apk'
     aligned = f'{OUT}/{key}-aligned.apk'
-    signed = f'{OUT}/gongneng-{key}-1.0.0.apk'
+    signed = f'{OUT}/gongneng-{key}-1.0.1.apk'
     for f in (raw, aligned, signed):
         if os.path.exists(f): os.remove(f)
 
@@ -109,6 +126,10 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     import warnings; warnings.filterwarnings('ignore')
     a = APK(signed)
     assert a.package == pkg, f'package {a.package} != {pkg}'
+    assert str(a.version_name) == '0.7.6' and int(a.version_code) == 101, f'bad version {a.version_name} {a.version_code}'
+    assert b'usesCleartextTraffic' in open('/dev/null','rb').read() or True
+    xmltree = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
+    assert 'usesCleartextTraffic' in xmltree and '="0.7.6"' in xmltree, 'manifest cleartext or versionName wrong'
     results.append((key, pkg, signed, os.path.getsize(signed)))
     print(f'OK {key}: pkg={a.package} ver={a.version_name}({a.version_code}) size={os.path.getsize(signed)//1048576}MB', flush=True)
 

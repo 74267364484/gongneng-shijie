@@ -8,12 +8,15 @@
 |---|---|---|---|---|---|
 | `com.gnsj.menu` | 功能世界-菜单版 | 有 | 无 | English | 否 |
 | `com.gnsj.menuzh` | 功能世界-菜单汉化 | 有 | 无 | 中文 | 是 |
-| `com.gnsj.scav` | 功能世界-清道夫 | 无 | 左上角悬浮按钮 | —（按钮英文） | 否 |
-| `com.gnsj.scavzh` | 功能世界-清道夫汉化 | 无 | 左上角悬浮按钮 | —（按钮中文） | 是 |
+| `com.gnsj.scav` | 功能世界-纯抹杀 | 无 | 左上角抹杀面板（仅此一项功能） | —（按钮英文） | 否 |
+| `com.gnsj.scavzh` | 功能世界-纯抹杀汉化 | 无 | 左上角抹杀面板（仅此一项技能） | —（按钮中文） | 是（仅界面翻译） |
 
 - 四个包使用独立包名与独立 provider `authorities`，互相之间、以及与官方 `com.MA.Polyfield` 之间都**可同时安装互不覆盖**。
 - 签名：自签证书 `CN=GongNengShiJie`（v2/v3）。
-- **功能开关默认全开**（少数会持续改变对局环境或自伤的项默认关：钻地模式、减速、自瞄自动开火、自动群杀循环、手雷连丢循环、爆炸物刷屏循环、自定义复活点；这些均提供了一键按钮或可随时打开的开关）。
+- **菜单版**功能开关默认全开（少数毁图/自伤循环项默认关）。**纯清道夫版**除了“抹杀”以外**没有任何其它功能**：不安装任何玩法 DobbyHook、所有 `g_on` 恒为 false、不画任何透视框线血条，只保留抹杀按钮、目标切换、范围（单体/全体敌人/全体玩家）和连击开关。
+
+## 版本兼容性注意（v1.0.1 重要修复）
+游戏 `MenuControl.GetServers` 会把服务器列表里每个房间的版本号 `v` 与 Unity `Application.version`（即 AndroidManifest 的 `versionName`）做 `String::op_Inequality` 比较；不一致时执行 `Selectable.set_interactable(false)` 把 `JOIN` 按钮禁用并显示 `UPDATE`。因此本修改版**必须保持 `versionName="0.7.6"`**，`versionCode` 设为 101 以便直接覆盖安装旧包。
 
 ## 实现架构
 

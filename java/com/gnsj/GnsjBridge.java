@@ -188,7 +188,7 @@ public class GnsjBridge {
                 nativeOnSize(w, h);
 
                 int n = nativeFillEsp(buf, labels);
-                if (n > 0) {
+                if (mode != 2 && n > 0) {
                     int flags = (int) buf[1];
                     float cxScreen = w * 0.5f;
                     float cxAim = (w % 2 == 0) ? w * 0.5f : (w - 1) * 0.5f;

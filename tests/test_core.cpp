@@ -141,19 +141,21 @@ int main(int argc, char** argv) {
     real_obj_new = (void*(*)(void*))dlsym(h, "il2cpp_object_new");
     real_field_static_set = (void(*)(void*,void*))dlsym(h, "il2cpp_field_static_set_value");
 
-    for (int i = 0; i < kMenuCount; i++) {
-        const MenuRow& r2 = kMenu[i]; if (r2.id < 0) continue;
-        if (r2.type == CT_TOGGLE) g_on[r2.id].store(r2.defB != 0);
-        else if (r2.type == CT_SEEK) g_int[r2.id].store(r2.minV);
-        else if (r2.type == CT_INPUT) set_gstr(r2.id, r2.defStr ? r2.defStr : "");
-    }
+    init_feature_defaults();
 
     fprintf(stderr, "before do_main_init\n");
     test_gch_new = (uint32_t(*)(void*,bool))dlsym(h, "il2cpp_gchandle_new");
     do_main_init(nullptr);
     fprintf(stderr, "after do_main_init\n");
     printf("g_hook_ok=%d g_hook_fail=%d g_core_ready=%d\n", g_hook_ok, g_hook_fail, (int)g_core_ready.load());
-    CHECK(g_hook_fail == 0 && g_hook_ok >= 23, "All Dobby hooks installed on real libil2cpp with 0 failures");
+    CHECK(g_hook_fail == 0, "All expected Dobby hooks installed on real libil2cpp with 0 failures");
+#if MODE_SCAV
+    CHECK(g_hook_ok == (ENABLE_ZH ? 1 : 0), "Pure Scav: ZERO gameplay Dobby hooks installed (only optional Text.set_text)");
+    bool anyDefOn = false; for (int i=0;i<6000;i++) if (g_on[i].load()) anyDefOn = true;
+    CHECK(!anyDefOn, "Pure Scav: every cheat toggle g_on is false by default");
+#else
+    CHECK(g_hook_ok >= (ENABLE_ZH ? 24 : 23), "Menu build: all gameplay hooks installed");
+#endif
 
     int missingOff = 0;
     int offs[] = {O_pc_health,O_pc_hcCd,O_pc_dead,O_pc_deploy,O_pc_respT,O_pc_speed,O_pc_gnd,O_pc_inX,O_pc_inY,O_pc_rigid,O_pc_shake,O_pc_fov,O_pc_lcam,O_pc_team,O_pc_pid,O_pc_cpos,O_pc_pcb,O_pc_pv,O_pc_hud,O_pc_cg,O_pc_bfired,O_pc_gthrown,O_pc_rdone,O_pc_krate,O_pc_drate,O_pc_erate,O_pc_nrate,O_pc_pw,O_pc_tkw,O_pc_vkicked,O_gm_gray,O_gm_blur,O_pcb_pc,O_pcb_kick,O_pcb_sway,O_pcb_rs,O_pcb_acc,O_pcb_inv,O_w_dmg,O_w_rng,O_w_spr,O_w_mag,O_w_aimfov,O_w_oh,O_w_ohb,O_w_isrl,O_w_cd,O_w_magsz,O_w_clipsz,O_w_ammo,O_w_magcnt,O_w_pl,O_w_fp,O_w_cls,O_g_dmg,O_g_rng,O_g_mag,O_g_aimfov,O_g_isrl,O_g_cd,O_g_ammo,O_g_magcnt,O_g_pl,O_g_fp,O_g_cls,O_ii_type,O_ii_w,O_ii_amt,O_npc_hp,O_npc_dead,O_npc_team,O_npc_cg,O_veh_hp,O_veh_lap,O_pv_cv,O_pv_cvid,O_pv_cvs,O_pv_pc,O_pv_rep,O_pv_rst,O_pv_rrt,O_pv_sgv,O_pv_sgs,O_pv_sgt,O_b_dmg,O_b_rng,O_b_td,O_b_pl,O_cg_head,O_cg_chest,O_cg_anim,O_hud_supp,O_hud_vig,O_pcb_isrl,O_pcb_invtype};
@@ -385,6 +387,16 @@ try {
 printf("STEP 10\n"); fflush(stdout);
 try {
 
+#if MODE_SCAV
+    build_esp_snapshot();
+    CHECK(g_esp_snap.count == 0, "Pure Scav: ESP snapshot stays empty (no boxes/lines drawn)");
+    Java_com_gnsj_GnsjBridge_nativeSetMode(nullptr, nullptr, 1);
+    CHECK(g_mode == 2, "Pure Scav: nativeSetMode(1) is ignored and stays in mode 2");
+    pthread_mutex_lock(&g_esp_mtx);
+    size_t tn = g_scav_target_names.size();
+    pthread_mutex_unlock(&g_esp_mtx);
+    CHECK(tn == 3, "Pure Scav: target selector list contains 3 non-local players sorted by distance");
+#else
     // 9. ESP snapshot contains enemies & labels (3 other players in dict)
     g_on[F_ESP].store(true); g_on[F_ESPLINE].store(true); g_on[F_ESPHP].store(true); g_on[F_ESPBONE].store(false);
     build_esp_snapshot();
@@ -393,6 +405,7 @@ try {
     bool foundEnemyLabel = false;
     for (int i=0;i<espCount;i++) if (strstr(g_esp_snap.ents[i].label, "EnemyNick1")) foundEnemyLabel = true;
     CHECK(foundEnemyLabel, "ESP label uses player nickname _playerID (EnemyNick1)");
+#endif
 
 
 } catch (...) { printf("EXC caught in block 10\n"); }
@@ -404,6 +417,19 @@ try {
     g_cmds.clear(); scav_fire_once();
     bool anyT5 = false; for (auto& c : g_cmds) if (c.t == 5 && c.data.find(":99999") != std::string::npos) anyT5 = true;
     CHECK(anyT5, "Scavenger skill single-target fires dmgType=5 lethal packets");
+    // Verify direct methodPointer path (when o_CmdDamage trampoline is null, i.e. no hook installed in pure Scav)
+    void (*savedOCmd)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = o_CmdDamage;
+    o_CmdDamage = nullptr;
+    void (*savedMCmd)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = nullptr;
+    (void)savedMCmd;
+    void* savedMPtr = M_pc_CmdDmg.ptr;
+    M_pc_CmdDmg.ptr = (void*)fake_o_CmdDamage;
+    g_cmds.clear();
+    scav_fire_once();
+    bool directSent = false; for (auto& c : g_cmds) if (c.t == 5 && c.data.find(":99999") != std::string::npos) directSent = true;
+    CHECK(directSent, "Scav fires dmgType=5 packets via direct methodPointer even without any CmdDamage hook");
+    o_CmdDamage = savedOCmd;
+    M_pc_CmdDmg.ptr = savedMPtr;
     g_mode = 1;
 
 

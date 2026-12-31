@@ -515,10 +515,20 @@ static void* bone_tr(void* anim, int humanBone) {
 
 // ---------------- 伤害发送：利用 dmgType=5 无攻击者直接扣血分支 ----------------
 // 格式: "<pos.x, pos.y, pos.z>\n<GameObject名>:<伤害>\n..." （一行多条经换行分隔，前面已按字节核对）
+static void call_CmdDamage(void* me, uint8_t dmgType, uint8_t wid, uint8_t dmg, uint32_t target, uint8_t isNpc, void* dataStr) {
+    if (o_CmdDamage) {
+        o_CmdDamage(me, dmgType, wid, dmg, target, isNpc, dataStr, M_pc_CmdDmg.mi);
+    } else if (M_pc_CmdDmg.ptr) {
+        // 未 hook CmdDamageEntities 时（纯清道夫模式），直接按 methodPointer ABI 调用
+        ((void (*)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*))M_pc_CmdDmg.ptr)(
+            me, dmgType, wid, dmg, target, isNpc, dataStr, M_pc_CmdDmg.mi);
+    }
+}
+
 static void send_custom_kill_packet(const std::vector<std::string>& nameLines, Vec3 boomPos, int weaponId = 0) {
     if (nameLines.empty()) return;
     void* me = local_player();
-    if (!me || !o_CmdDamage) return;
+    if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr)) return;
     std::string data;
     char head[96];
     snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", boomPos.x, boomPos.y, boomPos.z);
@@ -529,13 +539,13 @@ static void send_custom_kill_packet(const std::vector<std::string>& nameLines, V
     if (!s) return;
     // _target = 0 让服务端广播后各客户端 GetPlayerById(0) 得到 null 攻击者
     // 于是 ClientKillLogics 走无友伤检查、无距离限制、int伤害无上限的 dmgType==5 分支
-    o_CmdDamage(me, 5, (uint8_t)(weaponId & 0xFF), 0, 0, 0, s, M_pc_CmdDmg.mi);
+    call_CmdDamage(me, 5, (uint8_t)(weaponId & 0xFF), 0, 0, 0, s);
 }
 
 // 爆炸刷屏（纯视觉与物理爆炸，不带伤害行 -> 不杀人只炸地形和特效）
 static void send_visual_explosions(int count, float spreadRadius) {
     void* me = local_player();
-    if (!me || !o_CmdDamage) return;
+    if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr)) return;
     Vec3 base = obj_pos(me);
     for (int i = 0; i < count; i++) {
         float ang = (float)(rand() % 628) / 100.0f;
@@ -544,7 +554,7 @@ static void send_visual_explosions(int count, float spreadRadius) {
         char buf[128];
         snprintf(buf, sizeof(buf), "%.2f, %.2f, %.2f", p.x, p.y, p.z);
         void* s = p_str_new ? p_str_new(buf) : nullptr;
-        if (s) o_CmdDamage(me, 3, 0, 0, get_netid(me), 0, s, M_pc_CmdDmg.mi);
+        if (s) call_CmdDamage(me, 3, 0, 0, get_netid(me), 0, s);
     }
 }
 
@@ -722,7 +732,7 @@ static void scav_fire_once() {
     } else {
         // 全体敌人（scope 1，跳过队友）或 全体非本地玩家（scope 2）+ 附带可选 NPC
         std::vector<TargetCand> cands;
-        collect_candidates(cands, g_on[F_AOE_NPC].load(), false, scope == 1, false);
+        collect_candidates(cands, false, false, scope == 1, false);
         Vec3 sumPos = {0,0,0}; int nPos = 0;
         for (auto& t : cands) {
             if (!t.goName.empty()) {
@@ -736,10 +746,8 @@ static void scav_fire_once() {
     // 连发 3 波致命打击 + 爆炸物理冲击（即便目标客户端有锁血，也会在其位置连续产生爆炸推力，让其无法正常游戏）
     if (!lines.empty()) {
         for (int k = 0; k < 3; k++) send_custom_kill_packet(lines, boomPos, 0);
-    } else if (scope == 0) {
-        // 没有其它玩家时，退化为在自身前方做爆炸冲击
-        send_visual_explosions(2, 6.0f);
     }
+    // 纯抹杀模式：没有目标时不做任何额外动作（不炸自己、不刷地形）
 }
 
 // ---------------- ESP 快照 ----------------
@@ -766,11 +774,28 @@ static bool w2s(void* cam, Vec3 world, float& sx, float& sy, float sh) {
     return true;
 }
 
+static void update_scav_target_names_locked() {
+    // 与 scav_fire_once 排序规则一致：按距离升序的非本地玩家
+    std::vector<TargetCand> tp;
+    collect_candidates(tp, false, false, false, false);
+    std::sort(tp.begin(), tp.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
+    std::vector<std::pair<std::string, float>> names;
+    for (auto& c : tp) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "%s (%.0fm)", c.label.c_str(), c.dist);
+        names.push_back({buf, c.dist});
+    }
+    pthread_mutex_lock(&g_esp_mtx);
+    g_scav_target_names.swap(names);
+    pthread_mutex_unlock(&g_esp_mtx);
+}
+
 static void build_esp_snapshot() {
     EspSnap tmp;
     memset(&tmp, 0, sizeof(tmp));
-    bool espOn = g_on[F_ESP].load();
-    bool wantEspInScav = (g_mode == 2);
+    update_scav_target_names_locked();
+    bool espOn = (g_mode == 2) ? false : g_on[F_ESP].load();
+    bool wantEspInScav = false;
     if (!espOn && !wantEspInScav) {
         pthread_mutex_lock(&g_esp_mtx);
         tmp.count = 0;
@@ -895,9 +920,9 @@ static void build_esp_snapshot() {
         (void)isAlly;
     };
 
-    bool showAlly = (g_mode == 2) ? true : g_on[F_ESPALLY].load();
-    bool showNpc = (g_mode == 2) ? true : g_on[F_ESPNPC].load();
-    bool showVeh = (g_mode == 2) ? true : g_on[F_ESPVEH].load();
+    bool showAlly = g_on[F_ESPALLY].load();
+    bool showNpc = g_on[F_ESPNPC].load();
+    bool showVeh = g_on[F_ESPVEH].load();
 
     each_dict(dict_players(), [&](void* k, void* v) -> bool {
         if (!valid_obj(v) || v == me) return true;
@@ -927,20 +952,8 @@ static void build_esp_snapshot() {
         });
     }
 
-    // 同步更新清道夫可选目标列表（与 scav_fire_once 排序规则一致：按距离升序的非本地玩家）
-    std::vector<TargetCand> tp;
-    collect_candidates(tp, false, false, false, false);
-    std::sort(tp.begin(), tp.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
-    std::vector<std::pair<std::string, float>> names;
-    for (auto& c : tp) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "%s (%.0fm)", c.label.c_str(), c.dist);
-        names.push_back({buf, c.dist});
-    }
-
     pthread_mutex_lock(&g_esp_mtx);
     g_esp_snap = tmp;
-    g_scav_target_names.swap(names);
     pthread_mutex_unlock(&g_esp_mtx);
 }
 
@@ -2324,7 +2337,8 @@ static void do_main_init(void* anyPlayer) {
     M_gu_vecstr = RM(find_class("", "GameUtility"), "GetVectorString", 2);
 
     g_stage = 11;
-    // 安装游戏方法 hooks
+#if !MODE_SCAV
+    // 安装游戏方法 hooks（菜单版专用；纯清道夫版一个都不装，不修改任何游戏玩法）
     HOOKM(c_pc, "Update", 0, h_PC_Update, o_PC_Update);
     HOOKM(c_pc, "LateUpdate", 0, h_PC_LateUpdate, o_PC_LateUpdate);
     HOOKM(c_pc, "FixedUpdate", 0, h_PC_FixedUpdate, o_PC_FixedUpdate);
@@ -2348,6 +2362,8 @@ static void do_main_init(void* anyPlayer) {
     HOOKM(c_bullet, "FixedUpdate", 0, h_Bullet_FixedUpdate, o_Bullet_FixedUpdate);
     HOOKM(c_pv, "CmdSyncWeaponAim", 3, h_PV_CmdSyncWeaponAim, o_PV_CmdSyncWeaponAim);
     HOOKM(c_pv, "ServerSeatedIn", 2, h_PV_ServerSeatedIn, o_PV_ServerSeatedIn);
+
+#endif
 
 #if ENABLE_ZH
     init_zh_maps();
@@ -2511,6 +2527,9 @@ extern "C" jobjectArray JNICALL j_SettingsList(JNIEnv* env, jobject) {
 
 extern "C" void JNICALL Java_uk_lgl_Preferences_Changes(
         JNIEnv* env, jclass, jobject, jint id, jstring, jint ival, jlong, jboolean bval, jstring jstr) {
+#if MODE_SCAV
+    return;
+#endif
     if (id >= 1000 && id < 2000) {
         g_on[id].store(bval == JNI_TRUE);
     } else if (id >= 2000 && id < 3000) {
@@ -2560,7 +2579,11 @@ static std::string compute_target_label() {
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSetMode(JNIEnv*, jclass, jint m) {
+#if MODE_SCAV
+    g_mode = 2; (void)m;
+#else
     g_mode = m;
+#endif
 }
 extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnSize(JNIEnv*, jclass, jint w, jint h) {
     if (w > 0 && h > 0) { g_scr_w.store(w); g_scr_h.store(h); }
@@ -2684,6 +2707,21 @@ static void* worker(void*) {
     return nullptr;
 }
 
+static void init_feature_defaults() {
+    memset(g_on, 0, sizeof(g_on));
+    memset(g_int, 0, sizeof(g_int));
+    for (int i = 0; i < kMenuCount; i++) {
+        const MenuRow& r = kMenu[i];
+        if (r.id < 0) continue;
+#if !MODE_SCAV
+        if (r.type == CT_TOGGLE) g_on[r.id].store(r.defB != 0);
+        else if (r.type == CT_SEEK) g_int[r.id].store(r.minV);
+        else if (r.type == CT_SPINNER) g_int[r.id].store(0);
+        else if (r.type == CT_INPUT) set_gstr(r.id, r.defStr ? r.defStr : "");
+#endif
+    }
+}
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
@@ -2700,14 +2738,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     memset(g_on, 0, sizeof(g_on));
     memset(g_int, 0, sizeof(g_int));
     memset(g_str, 0, sizeof(g_str));
-    for (int i = 0; i < kMenuCount; i++) {
-        const MenuRow& r = kMenu[i];
-        if (r.id < 0) continue;
-        if (r.type == CT_TOGGLE) g_on[r.id].store(r.defB != 0);
-        else if (r.type == CT_SEEK) g_int[r.id].store(r.minV);
-        else if (r.type == CT_SPINNER) g_int[r.id].store(0);
-        else if (r.type == CT_INPUT) set_gstr(r.id, r.defStr ? r.defStr : "");
-    }
+    init_feature_defaults();
 
     jclass menu = env->FindClass("uk/lgl/Menu");
     if (menu) {

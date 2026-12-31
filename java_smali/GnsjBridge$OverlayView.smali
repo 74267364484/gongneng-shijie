@@ -640,7 +640,11 @@
     move-result v9
 
     .line 191
+    iget v2, v8, Lcom/gnsj/GnsjBridge$OverlayView;->mode:I
+
     const/4 v10, 0x2
+
+    if-eq v2, v10, :cond_13
 
     if-lez v9, :cond_13
 
