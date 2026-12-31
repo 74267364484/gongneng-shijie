@@ -1,0 +1,2735 @@
+// 功能世界 native 核心（统一编译四个版本：菜单英文/菜单汉化、清道夫/清道夫汉化）
+// - 全部字段偏移与方法地址在 Unity 主线程经 il2cpp 反射按名字解析
+// - Dobby 静态链接挂钩
+// - Java 悬浮层只读 C++ 快照与动作队列，不跨线程调用 Unity API
+
+#include <jni.h>
+#include <android/log.h>
+#include <dlfcn.h>
+#include <link.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include <math.h>
+#include <time.h>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <mutex>
+#include <atomic>
+#include <algorithm>
+
+#include "dobby.h"
+#include "features.hpp"
+
+#ifndef MODE_SCAV
+#define MODE_SCAV 0
+#endif
+#ifndef MENU_ZH
+#define MENU_ZH 0
+#endif
+#ifndef ENABLE_ZH
+#define ENABLE_ZH 0
+#endif
+
+#define LOGT "GNSJ"
+
+// ---------------- 基础日志（文件 + logcat） ----------------
+static char g_log_path[512] = {0};
+static volatile int g_stage = 0;
+static std::atomic<uint64_t> g_tick_count{0};
+static long long now_ms() {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+static void logf(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof(buf) - 2) n = (int)sizeof(buf) - 2;
+    buf[n++] = '\n'; buf[n] = 0;
+#ifndef TEST_HARNESS
+    __android_log_print(ANDROID_LOG_INFO, LOGT, "%s", buf);
+#else
+    fprintf(stderr, "%s", buf);
+#endif
+    if (g_log_path[0]) {
+        int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        if (fd >= 0) { ssize_t r = write(fd, buf, n); (void)r; close(fd); }
+    }
+}
+static void init_log_path(const char* pkg) {
+    if (!pkg || !pkg[0]) pkg = "com.MA.Polyfield";
+    char dir[256];
+    snprintf(dir, sizeof(dir), "/storage/emulated/0/Android/data/%s/files", pkg);
+    mkdir(dir, 0777);
+    snprintf(g_log_path, sizeof(g_log_path), "%s/gnsj_log.txt", dir);
+}
+static void sig_handler(int sig, siginfo_t* info, void* uctx) {
+    unsigned long pc = 0, lr = 0;
+#if defined(__aarch64__)
+    ucontext_t* uc = (ucontext_t*)uctx;
+    pc = (unsigned long)uc->uc_mcontext.pc;
+    lr = (unsigned long)uc->uc_mcontext.regs[30];
+#endif
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf), "!! SIGNAL %d addr=%p pc=%p lr=%p stage=%d\n", sig, info ? info->si_addr : 0, (void*)pc, (void*)lr, g_stage);
+    if (g_log_path[0]) {
+        int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        if (fd >= 0) { ssize_t r = write(fd, buf, n); (void)r; close(fd); }
+    }
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL; sigaction(sig, &sa, nullptr);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void install_sig_handlers() {
+    struct sigaction sa; memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = sig_handler; sa.sa_flags = SA_SIGINFO; sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, nullptr); sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr); sigaction(SIGABRT, &sa, nullptr);
+}
+
+// ---------------- 功能状态存储 ----------------
+static std::atomic<bool> g_on[4096];
+static std::atomic<int> g_int[4096];
+static char g_str[16][512];
+static pthread_mutex_t g_str_mtx = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<bool> g_core_ready{false};
+static std::atomic<bool> g_il2cpp_inited{false};
+static std::atomic<pid_t> g_main_tid{0};
+static int g_mode = MODE_SCAV ? 2 : 1; // 1=菜单版, 2=清道夫版
+
+static int get_idx_str(int id) { return id - 5000; }
+static void set_gstr(int id, const std::string& v) {
+    int idx = get_idx_str(id);
+    if (idx < 0 || idx >= 16) return;
+    pthread_mutex_lock(&g_str_mtx);
+    strncpy(g_str[idx], v.c_str(), sizeof(g_str[idx]) - 1);
+    g_str[idx][sizeof(g_str[idx]) - 1] = 0;
+    pthread_mutex_unlock(&g_str_mtx);
+}
+static std::string get_gstr(int id) {
+    int idx = get_idx_str(id);
+    if (idx < 0 || idx >= 16) return "";
+    char tmp[512];
+    pthread_mutex_lock(&g_str_mtx);
+    strncpy(tmp, g_str[idx], sizeof(tmp) - 1);
+    tmp[sizeof(tmp) - 1] = 0;
+    pthread_mutex_unlock(&g_str_mtx);
+    return std::string(tmp);
+}
+
+// 按钮动作队列（UI线程压入 -> Unity主线程消费）
+static std::atomic<int> g_act_queue[256];
+static std::atomic<int> g_act_w{0}, g_act_r{0};
+static void push_action(int id) {
+    int w = g_act_w.load(std::memory_order_relaxed);
+    int nw = (w + 1) % 256;
+    if (nw != g_act_r.load(std::memory_order_acquire)) {
+        g_act_queue[w].store(id, std::memory_order_relaxed);
+        g_act_w.store(nw, std::memory_order_release);
+    }
+}
+static int pop_action() {
+    int r = g_act_r.load(std::memory_order_acquire);
+    if (r == g_act_w.load(std::memory_order_acquire)) return 0;
+    int v = g_act_queue[r].load(std::memory_order_relaxed);
+    g_act_r.store((r + 1) % 256, std::memory_order_release);
+    return v;
+}
+
+// ---------------- il2cpp 反射 API ----------------
+static void* (*p_dom_get)(void);
+static void** (*p_dom_asms)(void*, size_t*);
+static void* (*p_asm_img)(void*);
+static const char* (*p_img_name)(void*);
+static void* (*p_cls_from_name)(void*, const char*, const char*);
+static void* (*p_fld_from_name)(void*, const char*);
+static size_t (*p_fld_off)(void*);
+static void (*p_fld_static_get)(void*, void*);
+static void* (*p_m_from_name)(void*, const char*, int);
+static void* (*p_cls_parent)(void*);
+static const void* (*p_cls_type)(void*);
+static void* (*p_type_obj)(const void*);
+static void (*p_rt_cinit)(void*);
+static void* (*p_str_new)(const char*);
+static void* (*p_rt_invoke)(void*, void*, void**, void**);
+static void* (*p_fld_type)(void*);
+static void* (*p_cls_from_type)(void*);
+static void* (*p_array_new)(void*, int);
+static uint32_t (*p_gchandle_new)(void*, bool);
+static void* (*p_gchandle_get)(uint32_t);
+static uintptr_t g_il2_base = 0, g_il2_end = 0;
+
+static bool g_il2_syms_ok = false;
+static void load_il2cpp_apis() {
+    void* h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_GLOBAL | RTLD_NOLOAD);
+    if (!h) h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!h) { logf("il2cpp dlopen failed"); return; }
+#define GS(member, expname) p_##member = reinterpret_cast<decltype(p_##member)>(dlsym(h, expname))
+    GS(dom_get, "il2cpp_domain_get");
+    GS(dom_asms, "il2cpp_domain_get_assemblies");
+    GS(asm_img, "il2cpp_assembly_get_image");
+    GS(img_name, "il2cpp_image_get_name");
+    GS(cls_from_name, "il2cpp_class_from_name");
+    GS(fld_from_name, "il2cpp_class_get_field_from_name");
+    GS(fld_off, "il2cpp_field_get_offset");
+    GS(fld_static_get, "il2cpp_field_static_get_value");
+    GS(m_from_name, "il2cpp_class_get_method_from_name");
+    GS(cls_parent, "il2cpp_class_get_parent");
+    GS(cls_type, "il2cpp_class_get_type");
+    GS(type_obj, "il2cpp_type_get_object");
+    GS(rt_cinit, "il2cpp_runtime_class_init");
+    GS(str_new, "il2cpp_string_new");
+    GS(rt_invoke, "il2cpp_runtime_invoke");
+#undef GS
+    p_fld_type = (void*(*)(void*))dlsym(h, "il2cpp_field_get_type");
+    p_cls_from_type = (void*(*)(void*))dlsym(h, "il2cpp_class_from_type");
+    p_array_new = (void*(*)(void*, int))dlsym(h, "il2cpp_array_new");
+    p_gchandle_new = (uint32_t(*)(void*, bool))dlsym(h, "il2cpp_gchandle_new");
+    p_gchandle_get = (void*(*)(uint32_t))dlsym(h, "il2cpp_gchandle_get_target");
+
+    void* missing[] = {(void*)p_dom_get, (void*)p_dom_asms, (void*)p_asm_img, (void*)p_img_name, (void*)p_cls_from_name,
+        (void*)p_fld_from_name, (void*)p_fld_off, (void*)p_fld_static_get, (void*)p_m_from_name, (void*)p_cls_parent,
+        (void*)p_cls_type, (void*)p_type_obj, (void*)p_rt_cinit, (void*)p_str_new};
+    int nMiss = 0; for (void* m : missing) if (!m) nMiss++;
+    g_il2_syms_ok = (nMiss == 0);
+    logf("il2cpp apis loaded, missing=%d", nMiss);
+
+    Dl_info di;
+    if (dladdr((void*)p_str_new, &di) && di.dli_fbase) {
+        g_il2_base = (uintptr_t)di.dli_fbase;
+        g_il2_end = g_il2_base + 0x4000000;
+    }
+}
+
+struct Vec3 { float x, y, z; };
+static inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x+b.x, a.y+b.y, a.z+b.z}; }
+static inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
+static inline Vec3 operator*(Vec3 a, float s) { return {a.x*s, a.y*s, a.z*s}; }
+static inline float vlen(Vec3 a) { return sqrtf(a.x*a.x + a.y*a.y + a.z*a.z); }
+static inline Vec3 vnorm(Vec3 a) { float l = vlen(a); return l > 1e-5f ? a * (1.0f/l) : Vec3{0,0,1}; }
+
+struct MRef { void* ptr = nullptr; void* mi = nullptr; };
+
+static void* g_ac_img = nullptr;
+static void* find_class(const char* ns, const char* name) {
+    if (!p_cls_from_name) return nullptr;
+    if (g_ac_img && (!ns || !ns[0])) {
+        void* c = p_cls_from_name(g_ac_img, "", name);
+        if (c) return c;
+    }
+    if (!p_dom_get || !p_dom_asms) return nullptr;
+    void* dom = p_dom_get();
+    if (!dom) return nullptr;
+    size_t cnt = 0;
+    void** asms = p_dom_asms(dom, &cnt);
+    if (!asms || cnt > 1000) return nullptr;
+    const char* ns0 = ns ? ns : "";
+    for (size_t i = 0; i < cnt; i++) {
+        void* img = p_asm_img(asms[i]);
+        if (!img) continue;
+        void* c = p_cls_from_name(img, ns0, name);
+        if (c) return c;
+    }
+    return nullptr;
+}
+static void* find_field_up(void* cls, const char* name) {
+    while (cls) {
+        void* f = p_fld_from_name(cls, name);
+        if (f) return f;
+        cls = p_cls_parent(cls);
+    }
+    return nullptr;
+}
+static int FO(void* cls, const char* name) {
+    void* f = find_field_up(cls, name);
+    if (!f || !p_fld_off) return -1;
+    return (int)p_fld_off(f);
+}
+static MRef RM(void* cls, const char* name, int argc) {
+    MRef r;
+    if (!cls || !p_m_from_name) return r;
+    void* cur = cls;
+    void* mi = nullptr;
+    while (cur && !mi) {
+        mi = p_m_from_name(cur, name, argc);
+        if (!mi) cur = p_cls_parent(cur);
+    }
+    if (mi) {
+        r.mi = mi;
+        r.ptr = *(void**)mi; // MethodInfo->methodPointer 偏移 0（前面已实测验证）
+        if (g_il2_base && ((uintptr_t)r.ptr < g_il2_base || (uintptr_t)r.ptr >= g_il2_end)) {
+            logf("WARN method %s ptr %p outside il2cpp range", name, r.ptr);
+            r.ptr = nullptr; r.mi = nullptr;
+        }
+    }
+    return r;
+}
+static void* static_obj(void* cls, const char* field) {
+    if (!cls) return nullptr;
+    void* f = find_field_up(cls, field);
+    if (!f || !p_fld_static_get) return nullptr;
+    void* v = nullptr;
+    p_fld_static_get(f, &v);
+    return v;
+}
+
+// IL2CPP 对象读取小工具
+static inline bool valid_obj(void* o) {
+    uintptr_t a = (uintptr_t)o;
+    return a > 0x10000 && (a & 3) == 0;
+}
+template<typename T>
+static inline T rf(void* o, int off) {
+    if (!valid_obj(o) || off < 0) return T{};
+    return *(T*)((char*)o + off);
+}
+template<typename T>
+static inline void wf(void* o, int off, T v) {
+    if (!valid_obj(o) || off < 0) return;
+    *(T*)((char*)o + off) = v;
+}
+static std::string u16_to_utf8(void* s, int maxLen = 512) {
+    if (!valid_obj(s) || !p_str_new) return "";
+    int len = *(int*)((char*)s + 0x10);
+    if (len <= 0 || len > 65536) return "";
+    int n = len > maxLen ? maxLen : len;
+    const uint16_t* ch = (const uint16_t*)((char*)s + 0x14);
+    std::string out;
+    out.reserve(n);
+    for (int i = 0; i < n; i++) {
+        uint32_t c = ch[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n) {
+            uint32_t c2 = ch[i + 1];
+            if (c2 >= 0xDC00 && c2 <= 0xDFFF) { c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i++; }
+        }
+        if (c == 0) continue;
+        if (c < 0x80) out.push_back((char)c);
+        else if (c < 0x800) { out.push_back((char)(0xC0 | (c >> 6))); out.push_back((char)(0x80 | (c & 0x3F))); }
+        else if (c < 0x10000) { out.push_back((char)(0xE0 | (c >> 12))); out.push_back((char)(0x80 | ((c >> 6) & 0x3F))); out.push_back((char)(0x80 | (c & 0x3F))); }
+        else { out.push_back((char)(0xF0 | (c >> 18))); out.push_back((char)(0x80 | ((c >> 12) & 0x3F))); out.push_back((char)(0x80 | ((c >> 6) & 0x3F))); out.push_back((char)(0x80 | (c & 0x3F))); }
+    }
+    return out;
+}
+
+// 遍历 IL2CPP Dictionary<string, T>（前面在 qemu-user 真实增删实测：_entries@24, _count@32, 项步长24, value@+16）
+template<typename F>
+static void each_dict(void* dict, F cb) {
+    if (!valid_obj(dict)) return;
+    void* entries = *(void**)((char*)dict + 24);
+    int count = *(int*)((char*)dict + 32);
+    if (!valid_obj(entries) || count <= 0 || count > 10000) return;
+    for (int i = 0; i < count; i++) {
+        unsigned char* ep = (unsigned char*)entries + 0x20 + i * 24;
+        int hc = *(int*)ep;
+        if (hc < 0) continue;
+        void* key = *(void**)(ep + 8);
+        void* val = *(void**)(ep + 16);
+        if (!val || !key) continue;
+        if (!cb(key, val)) return;
+    }
+}
+// 遍历 List<T>（_items@16, _size@24, 引用元素在 +0x20 起每 8 字节）
+template<typename F>
+static void each_list(void* list, F cb) {
+    if (!valid_obj(list)) return;
+    void* items = *(void**)((char*)list + 16);
+    int size = *(int*)((char*)list + 24);
+    if (!valid_obj(items) || size <= 0 || size > 4096) return;
+    for (int i = 0; i < size; i++) {
+        void* el = *(void**)((char*)items + 0x20 + i * 8);
+        cb(el, i);
+    }
+}
+
+// ---------------- 类与字段缓存 ----------------
+static void *c_pc = nullptr, *c_pcbt = nullptr, *c_w = nullptr, *c_gadget = nullptr, *c_npc = nullptr;
+static void *c_veh = nullptr, *c_pv = nullptr, *c_bullet = nullptr, *c_cg = nullptr;
+static void *c_gm = nullptr, *c_mm = nullptr, *c_psu = nullptr, *c_hud = nullptr, *c_ii = nullptr;
+static void *c_pm = nullptr, *c_nm = nullptr, *c_vm = nullptr, *c_invlist = nullptr, *g_str_class = nullptr;
+static void *c_cam = nullptr, *c_comp = nullptr, *c_tr = nullptr, *c_rb = nullptr, *c_anim = nullptr, *c_obj = nullptr;
+static void *c_text = nullptr, *c_font = nullptr, *c_res = nullptr, *c_ev = nullptr;
+
+static int O_pc_health=-1, O_pc_hcCd=-1, O_pc_dead=-1, O_pc_deploy=-1, O_pc_respT=-1, O_pc_speed=-1,
+    O_pc_gnd=-1, O_pc_inX=-1, O_pc_inY=-1, O_pc_rigid=-1, O_pc_shake=-1, O_pc_fov=-1, O_pc_lcam=-1,
+    O_pc_team=-1, O_pc_pid=-1, O_pc_cpos=-1, O_pc_voted=-1, O_pc_pcb=-1, O_pc_pv=-1, O_pc_hud=-1, O_pc_cg=-1,
+    O_pc_bfired=-1, O_pc_gthrown=-1, O_pc_rdone=-1, O_pc_krate=-1, O_pc_drate=-1, O_pc_erate=-1, O_pc_nrate=-1,
+    O_pc_pw=-1, O_pc_tkw=-1, O_pc_netT=-1;
+static int O_pc_vkicked = -1, O_gm_gray = -1, O_gm_blur = -1;
+
+static int O_pcb_pc=-1, O_pcb_kick=-1, O_pcb_sway=-1, O_pcb_rs=-1, O_pcb_acc=-1, O_pcb_inv=-1;
+static int O_w_dmg=-1, O_w_rng=-1, O_w_spr=-1, O_w_mag=-1, O_w_aimfov=-1, O_w_oh=-1, O_w_ohb=-1,
+    O_w_isrl=-1, O_w_cd=-1, O_w_magsz=-1, O_w_clipsz=-1, O_w_ammo=-1, O_w_magcnt=-1, O_w_pl=-1, O_w_fp=-1, O_w_cls=-1;
+static int O_g_dmg=-1, O_g_rng=-1, O_g_mag=-1, O_g_aimfov=-1, O_g_isrl=-1, O_g_cd=-1, O_g_ammo=-1, O_g_magcnt=-1,
+    O_g_pl=-1, O_g_fp=-1, O_g_cls=-1;
+static int O_ii_type=-1, O_ii_w=-1, O_ii_amt=-1;
+static int O_npc_hp=-1, O_npc_dead=-1, O_npc_team=-1, O_npc_cg=-1, O_npc_rigid=-1;
+static int O_veh_hp=-1, O_veh_lap=-1;
+static int O_pv_cv=-1, O_pv_cvid=-1, O_pv_cvs=-1, O_pv_pc=-1, O_pv_rep=-1, O_pv_rst=-1, O_pv_rrt=-1,
+    O_pv_sgv=-1, O_pv_sgs=-1, O_pv_sgt=-1;
+static int O_b_dmg=-1, O_b_rng=-1, O_b_td=-1, O_b_pl=-1;
+static int O_cg_head=-1, O_cg_chest=-1, O_cg_anim=-1;
+static int O_hud_supp=-1, O_hud_vig=-1;
+
+// 方法指针引用
+static MRef M_get_Local, M_pc_SetColliders, M_pc_SafeToDeploy, M_pc_GrenadeInfo;
+static MRef M_tr_getpos, M_tr_setpos, M_tr_fwd, M_tr_right;
+static MRef M_rb_getvel, M_rb_setvel, M_rb_setgrav, M_rb_setpos;
+static MRef M_comp_tr, M_comp_go, M_obj_name;
+static MRef M_cam_w2s, M_cam_main, M_cam_setfov, M_cam_getfov;
+static MRef M_anim_bone;
+static MRef M_pcb_Grenade, M_pcb_Shoot, M_pcb_PickUp, M_pcb_SelInv, M_pcb_CreateW;
+static MRef M_pcu_PVP_netid, M_nb_netid;
+static MRef M_gm_getinst, M_mm_getinst, M_gm_Respawn, M_gm_SpawnVeh, M_mm_SpawnObj, M_mm_SpawnList, M_mm_LoadMap;
+static MRef M_pc_CmdDmg, M_pc_CmdChat, M_pc_CmdTeam, M_pc_CmdClass, M_pc_SetCSpawn;
+static MRef M_pv_GetInOut, M_pv_CmdSyncTr, M_pv_CmdVehShoot, M_pv_RepairVeh;
+static MRef M_veh_LocalShoot, M_veh_GetRb, M_veh_Repair, M_veh_GetSeats, M_veh_SyncWepAim;
+static MRef M_pm_GetById, M_nm_GetById, M_psu_killlogics;
+static MRef M_res_findall, M_res_getbuiltin, M_font_dyn, M_text_setfont, M_text_getfont, M_text_gettext;
+static MRef M_gu_vecstr;
+
+// 被 Dobby 挂钩的原函数跳板
+static void (*o_EventSystemUpdate)(void*, const void*) = nullptr;
+static int (*o_il2cpp_init)(const char*) = nullptr;
+static void (*o_PC_Update)(void*, const void*) = nullptr;
+static void (*o_PC_LateUpdate)(void*, const void*) = nullptr;
+static void (*o_PC_FixedUpdate)(void*, const void*) = nullptr;
+static void (*o_PC_Movement)(void*, const void*) = nullptr;
+static bool (*o_PC_IsGrounded)(void*, const void*) = nullptr;
+static bool (*o_PC_SafeToDeploy)(void*, Vec3, const void*) = nullptr;
+static void (*o_PC_RpcRespawn)(void*, void*, uint32_t, const void*) = nullptr;
+static void (*o_GM_VoteKick)(void*, uint32_t, uint32_t, const void*) = nullptr;
+static void (*o_CKL)(void*, void*, void*, void*, int, int, int, int, uint32_t, const void*) = nullptr;
+static void (*o_CmdDamage)(void*, uint8_t, uint8_t, uint8_t, uint32_t, uint8_t, void*, const void*) = nullptr;
+static void (*o_W_Update)(void*, const void*) = nullptr;
+static void (*o_W_Reload)(void*, const void*) = nullptr;
+static void (*o_W_CheckEmpty)(void*, const void*) = nullptr;
+static void (*o_W_FireBullet)(void*, Vec3, const void*) = nullptr;
+static void (*o_Gadget_Update)(void*, const void*) = nullptr;
+static void (*o_Gadget_FireBullet)(void*, Vec3, const void*) = nullptr;
+static void (*o_PCB_UpdateCombat)(void*, const void*) = nullptr;
+static bool (*o_PCB_CanShoot)(void*, const void*) = nullptr;
+static void (*o_PCB_CmdShoot)(void*, uint8_t, Vec3, const void*) = nullptr;
+static void (*o_PCB_SetGrenadeCount)(void*, int, const void*) = nullptr;
+static void (*o_Bullet_FixedUpdate)(void*, const void*) = nullptr;
+static void (*o_PV_CmdSyncWeaponAim)(void*, uint32_t, int, Vec3, const void*) = nullptr;
+static bool (*o_PV_ServerSeatedIn)(void*, uint32_t, int, const void*) = nullptr;
+#if ENABLE_ZH
+static void (*o_Text_set_text)(void*, void*, const void*) = nullptr;
+#endif
+
+
+
+// ---------------- Unity 调用封装 ----------------
+static void* get_transform(void* comp) {
+    if (!comp || !M_comp_tr.ptr) return nullptr;
+    return ((void* (*)(void*, const void*))M_comp_tr.ptr)(comp, M_comp_tr.mi);
+}
+static Vec3 tr_pos(void* tr) {
+    if (!tr || !M_tr_getpos.ptr) return {0,0,0};
+    return ((Vec3 (*)(void*, const void*))M_tr_getpos.ptr)(tr, M_tr_getpos.mi);
+}
+static Vec3 obj_pos(void* comp) {
+    return tr_pos(get_transform(comp));
+}
+static void obj_set_pos(void* comp, Vec3 p) {
+    if (!comp) return;
+    void* tr = get_transform(comp);
+    if (tr && M_tr_setpos.ptr) ((void (*)(void*, Vec3, const void*))M_tr_setpos.ptr)(tr, p, M_tr_setpos.mi);
+}
+static std::string obj_go_name(void* comp) {
+    if (!comp || !M_comp_go.ptr || !M_obj_name.ptr) return "";
+    void* go = ((void* (*)(void*, const void*))M_comp_go.ptr)(comp, M_comp_go.mi);
+    if (!go) return "";
+    void* s = ((void* (*)(void*, const void*))M_obj_name.ptr)(go, M_obj_name.mi);
+    return u16_to_utf8(s, 96);
+}
+static void* local_player() {
+    if (!M_get_Local.ptr) return nullptr;
+    void* p = ((void* (*)(const void*))M_get_Local.ptr)(M_get_Local.mi);
+    return valid_obj(p) ? p : nullptr;
+}
+static void* local_cam() {
+    void* me = local_player();
+    void* cam = me ? rf<void*>(me, O_pc_lcam) : nullptr;
+    if (valid_obj(cam)) return cam;
+    if (M_cam_main.ptr) {
+        void* c2 = ((void* (*)(const void*))M_cam_main.ptr)(M_cam_main.mi);
+        if (valid_obj(c2)) return c2;
+    }
+    return nullptr;
+}
+static void rb_set_vel(void* rb, Vec3 v) {
+    if (valid_obj(rb) && M_rb_setvel.ptr) ((void (*)(void*, Vec3, const void*))M_rb_setvel.ptr)(rb, v, M_rb_setvel.mi);
+}
+static Vec3 rb_get_vel(void* rb) {
+    if (!valid_obj(rb) || !M_rb_getvel.ptr) return {0,0,0};
+    return ((Vec3 (*)(void*, const void*))M_rb_getvel.ptr)(rb, M_rb_getvel.mi);
+}
+static void rb_set_grav(void* rb, bool on) {
+    if (valid_obj(rb) && M_rb_setgrav.ptr) ((void (*)(void*, bool, const void*))M_rb_setgrav.ptr)(rb, on, M_rb_setgrav.mi);
+}
+static uint32_t get_netid(void* nb) {
+    if (!valid_obj(nb) || !M_nb_netid.ptr) return 0;
+    return ((uint32_t (*)(void*, const void*))M_nb_netid.ptr)(nb, M_nb_netid.mi);
+}
+static bool same_team(void* a, void* b) {
+    if (!a || !b) return false;
+    void* s1 = rf<void*>(a, O_pc_team);
+    void* s2 = rf<void*>(b, O_pc_team);
+    if (!s1 || !s2) return false;
+    if (s1 == s2) return true;
+    std::string t1 = u16_to_utf8(s1, 32), t2 = u16_to_utf8(s2, 32);
+    return !t1.empty() && t1 == t2;
+}
+
+static void* dict_players() { return static_obj(c_pm, "players"); }
+static void* dict_npcs() { return static_obj(c_nm, "npcs"); }
+static void* dict_vehicles() { return static_obj(c_vm, "vehicles"); }
+
+// ---------------- 骨骼辅助 ----------------
+static void* bone_tr(void* anim, int humanBone) {
+    if (!valid_obj(anim) || !M_anim_bone.ptr) return nullptr;
+    void* tr = ((void* (*)(void*, int, const void*))M_anim_bone.ptr)(anim, humanBone, M_anim_bone.mi);
+    return valid_obj(tr) ? tr : nullptr;
+}
+
+// ---------------- 伤害发送：利用 dmgType=5 无攻击者直接扣血分支 ----------------
+// 格式: "<pos.x, pos.y, pos.z>\n<GameObject名>:<伤害>\n..." （一行多条经换行分隔，前面已按字节核对）
+static void send_custom_kill_packet(const std::vector<std::string>& nameLines, Vec3 boomPos, int weaponId = 0) {
+    if (nameLines.empty()) return;
+    void* me = local_player();
+    if (!me || !o_CmdDamage) return;
+    std::string data;
+    char head[96];
+    snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", boomPos.x, boomPos.y, boomPos.z);
+    data += head;
+    for (auto& ln : nameLines) { data += ln; data += '\n'; }
+    if (data.size() > 12000) return;
+    void* s = p_str_new ? p_str_new(data.c_str()) : nullptr;
+    if (!s) return;
+    // _target = 0 让服务端广播后各客户端 GetPlayerById(0) 得到 null 攻击者
+    // 于是 ClientKillLogics 走无友伤检查、无距离限制、int伤害无上限的 dmgType==5 分支
+    o_CmdDamage(me, 5, (uint8_t)(weaponId & 0xFF), 0, 0, 0, s, M_pc_CmdDmg.mi);
+}
+
+// 爆炸刷屏（纯视觉与物理爆炸，不带伤害行 -> 不杀人只炸地形和特效）
+static void send_visual_explosions(int count, float spreadRadius) {
+    void* me = local_player();
+    if (!me || !o_CmdDamage) return;
+    Vec3 base = obj_pos(me);
+    for (int i = 0; i < count; i++) {
+        float ang = (float)(rand() % 628) / 100.0f;
+        float r = ((rand() % 100) / 100.0f) * spreadRadius + 3.0f;
+        Vec3 p = { base.x + cosf(ang) * r, base.y + 0.5f, base.z + sinf(ang) * r };
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%.2f, %.2f, %.2f", p.x, p.y, p.z);
+        void* s = p_str_new ? p_str_new(buf) : nullptr;
+        if (s) o_CmdDamage(me, 3, 0, 0, get_netid(me), 0, s, M_pc_CmdDmg.mi);
+    }
+}
+
+// ---------------- 目标查找（自瞄 / 炮塔 / 清道夫共用） ----------------
+static std::atomic<int> g_scr_w{1080}, g_scr_h{2340};
+
+struct TargetCand {
+    void* obj = nullptr;     // PlayerControl 或 NpcControl 或 VehicleControl
+    int kind = 0;            // 1 玩家 2 NPC 3 载具
+    Vec3 pos = {0,0,0};      // 世界坐标瞄准点
+    float score = 1e30f;     // 距离准星屏幕距离（越小越优先）或距离
+    float dist = 0;
+    std::string label;
+    std::string goName;
+    uint32_t netId = 0;
+};
+
+static void* get_head_pos_obj(void* entity, bool isNpc, Vec3& outPos) {
+    void* cg = isNpc ? rf<void*>(entity, O_npc_cg) : rf<void*>(entity, O_pc_cg);
+    if (valid_obj(cg)) {
+        void* hb = rf<void*>(cg, O_cg_head);
+        if (valid_obj(hb)) { outPos = tr_pos(hb); return hb; }
+        void* cb = rf<void*>(cg, O_cg_chest);
+        if (valid_obj(cb)) { outPos = tr_pos(cb); return cb; }
+    }
+    outPos = obj_pos(entity);
+    outPos.y += isNpc ? 1.45f : 1.5f;
+    return entity;
+}
+
+// 收集目标候选（主线程调用）
+static void collect_candidates(std::vector<TargetCand>& out, bool includeNpc, bool includeVeh, bool skipAllies, bool onlyAlive) {
+    void* me = local_player();
+    Vec3 myPos = me ? obj_pos(me) : Vec3{0,0,0};
+    void* d = dict_players();
+    each_dict(d, [&](void* k, void* v) -> bool {
+        if (v == me) return true;
+        if (!valid_obj(v)) return true;
+        bool ally = me && same_team(me, v);
+        if (skipAllies && ally) return true;
+        int hp = rf<int>(v, O_pc_health);
+        if (onlyAlive && (hp <= 0 || rf<uint8_t>(v, O_pc_dead) != 0)) return true;
+        TargetCand t;
+        t.obj = v; t.kind = 1; t.pos = obj_pos(v);
+        t.netId = get_netid(v);
+        t.dist = vlen(t.pos - myPos);
+        std::string pid = u16_to_utf8(rf<void*>(v, O_pc_pid), 64);
+        t.goName = obj_go_name(v);
+        t.label = pid.empty() ? t.goName : pid;
+        out.push_back(t);
+        return true;
+    });
+    if (includeNpc) {
+        void* dn = dict_npcs();
+        each_dict(dn, [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            int hp = rf<int>(v, O_npc_hp);
+            if (onlyAlive && (hp <= 0 || rf<uint8_t>(v, O_npc_dead) != 0)) return true;
+            TargetCand t;
+            t.obj = v; t.kind = 2; t.pos = obj_pos(v); t.netId = get_netid(v);
+            t.dist = vlen(t.pos - myPos);
+            t.goName = obj_go_name(v);
+            t.label = t.goName.empty() ? "BOT" : t.goName;
+            out.push_back(t);
+            return true;
+        });
+    }
+    if (includeVeh) {
+        void* dv = dict_vehicles();
+        each_dict(dv, [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            TargetCand t;
+            t.obj = v; t.kind = 3; t.pos = obj_pos(v); t.netId = get_netid(v);
+            t.dist = vlen(t.pos - myPos);
+            t.goName = obj_go_name(v);
+            t.label = t.goName.empty() ? "Vehicle" : t.goName;
+            out.push_back(t);
+            return true;
+        });
+    }
+}
+
+// 寻找准星附近最佳目标（用于静默自瞄与炮塔自瞄）
+static bool find_aim_target(Vec3& outWorldPos, Vec3& outDirFromCam, void* shootOriginObj, Vec3* outShootDir) {
+    void* cam = local_cam();
+    if (!cam || !M_cam_w2s.ptr) return false;
+    float sw = (float)g_scr_w.load(), sh = (float)g_scr_h.load();
+    if (sw < 10 || sh < 10) return false;
+    float cx = sw * 0.5f, cy = sh * 0.5f;
+    float maxR = (float)g_int[S_AIMFOV].load();
+    if (maxR < 20) maxR = 150.0f;
+
+    std::vector<TargetCand> cands;
+    collect_candidates(cands, g_on[F_AIMNPC].load(), false, true, true);
+
+    Vec3 camPos = obj_pos(cam);
+    float bestScore = maxR;
+    bool found = false;
+    for (auto& c : cands) {
+        Vec3 aimP = c.pos + Vec3{0, 1.5f, 0};
+        if (c.kind == 1 || c.kind == 2) {
+            void* hbObj = get_head_pos_obj(c.obj, c.kind == 2, aimP);
+            if (!g_on[F_AIMHEAD].load()) {
+                void* cg = c.kind == 2 ? rf<void*>(c.obj, O_npc_cg) : rf<void*>(c.obj, O_pc_cg);
+                if (valid_obj(cg)) {
+                    void* cb = rf<void*>(cg, O_cg_chest);
+                    if (valid_obj(cb)) aimP = tr_pos(cb);
+                }
+            }
+            (void)hbObj;
+        } else {
+            aimP.y += 1.6f;
+        }
+        Vec3 sp = ((Vec3 (*)(void*, Vec3, const void*))M_cam_w2s.ptr)(cam, aimP, M_cam_w2s.mi);
+        if (sp.z <= 0.5f) continue; // 不在相机前方
+        float sx = sp.x, sy = sh - sp.y; // Unity y 向上 -> 屏幕向下
+        float dx = sx - cx, dy = sy - cy;
+        float r = sqrtf(dx*dx + dy*dy);
+        if (r < bestScore) {
+            bestScore = r;
+            outWorldPos = aimP;
+            outDirFromCam = vnorm(aimP - camPos);
+            found = true;
+        }
+    }
+    if (found && outShootDir) {
+        Vec3 origin = camPos;
+        if (shootOriginObj) {
+            void* fp = rf<void*>(shootOriginObj, O_w_fp);
+            if (valid_obj(fp)) origin = tr_pos(fp);
+            else {
+                void* g = get_transform(shootOriginObj);
+                if (g) origin = tr_pos(g);
+            }
+        }
+        *outShootDir = vnorm(outWorldPos - origin);
+    }
+    return found;
+}
+
+// ---------------- 清道夫技能状态 ----------------
+static std::atomic<int> g_scav_target_idx{0};      // 当前选中的候选索引（对 targets 列表）
+static std::atomic<int> g_scav_scope{0};           // 0=单体目标, 1=全体敌人, 2=全体玩家
+static std::atomic<bool> g_scav_auto{false};       // 自动连续打击
+static std::vector<std::pair<std::string, float>> g_scav_target_names; // <labelWithDist, dist> 按距离升序
+static long long g_last_scav_fire = 0;
+
+static void scav_fire_once() {
+    void* me = local_player();
+    if (!me) return;
+    int scope = g_scav_scope.load();
+    std::vector<std::string> lines;
+    Vec3 boomPos = obj_pos(me);
+
+    if (scope == 0) {
+        // 单体：锁定当前选中的目标玩家（若目标失效则退回最近敌人）
+        std::vector<TargetCand> players;
+        collect_candidates(players, false, false, false, false);
+        void* target = nullptr;
+        int want = g_scav_target_idx.load();
+        // 重新遍历非本地玩家列表，按距离排序保持稳定索引
+        std::vector<TargetCand> sortedP;
+        for (auto& t : players) sortedP.push_back(t);
+        std::sort(sortedP.begin(), sortedP.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
+        if (!sortedP.empty()) {
+            want = ((want % (int)sortedP.size()) + (int)sortedP.size()) % (int)sortedP.size();
+            TargetCand& tc = sortedP[want];
+            target = tc.obj;
+            boomPos = tc.pos;
+        }
+        if (target && valid_obj(target)) {
+            std::string gn = obj_go_name(target);
+            if (!gn.empty()) lines.push_back(gn + ":99999");
+        }
+    } else {
+        // 全体敌人（scope 1，跳过队友）或 全体非本地玩家（scope 2）+ 附带可选 NPC
+        std::vector<TargetCand> cands;
+        collect_candidates(cands, g_on[F_AOE_NPC].load(), false, scope == 1, false);
+        Vec3 sumPos = {0,0,0}; int nPos = 0;
+        for (auto& t : cands) {
+            if (!t.goName.empty()) {
+                lines.push_back(t.goName + ":99999");
+                sumPos = sumPos + t.pos; nPos++;
+            }
+        }
+        if (nPos > 0) boomPos = sumPos * (1.0f / nPos);
+    }
+
+    // 连发 3 波致命打击 + 爆炸物理冲击（即便目标客户端有锁血，也会在其位置连续产生爆炸推力，让其无法正常游戏）
+    if (!lines.empty()) {
+        for (int k = 0; k < 3; k++) send_custom_kill_packet(lines, boomPos, 0);
+    } else if (scope == 0) {
+        // 没有其它玩家时，退化为在自身前方做爆炸冲击
+        send_visual_explosions(2, 6.0f);
+    }
+}
+
+// ---------------- ESP 快照 ----------------
+struct EspEnt {
+    float type = 1, hx = 0, hy = 0, fx = 0, fy = 0, hpR = 1, dist = 0;
+    float dxx = 0, dxy = 0, cx = 0, cy = 0, segN = 0;
+    float segs[64];
+    char label[160];
+};
+struct EspSnap {
+    int count = 0;
+    int flags = 0;
+    float aimFovPx = 150;
+    EspEnt ents[80];
+};
+static EspSnap g_esp_snap;
+static pthread_mutex_t g_esp_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+static bool w2s(void* cam, Vec3 world, float& sx, float& sy, float sh) {
+    if (!M_cam_w2s.ptr) return false;
+    Vec3 sp = ((Vec3 (*)(void*, Vec3, const void*))M_cam_w2s.ptr)(cam, world, M_cam_w2s.mi);
+    if (sp.z <= 0.3f) return false;
+    sx = sp.x; sy = sh - sp.y;
+    return true;
+}
+
+static void build_esp_snapshot() {
+    EspSnap tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    bool espOn = g_on[F_ESP].load();
+    bool wantEspInScav = (g_mode == 2);
+    if (!espOn && !wantEspInScav) {
+        pthread_mutex_lock(&g_esp_mtx);
+        tmp.count = 0;
+        g_esp_snap = tmp;
+        pthread_mutex_unlock(&g_esp_mtx);
+        return;
+    }
+    tmp.aimFovPx = (float)g_int[S_AIMFOV].load();
+    if (g_on[F_SILENTAIM].load() || g_on[F_TURRETAIM].load()) tmp.flags |= 16; // 自瞄范围圈
+
+    void* cam = local_cam();
+    void* me = local_player();
+    if (!cam || !M_cam_w2s.ptr || !M_tr_getpos.ptr) {
+        pthread_mutex_lock(&g_esp_mtx);
+        g_esp_snap.count = 0;
+        pthread_mutex_unlock(&g_esp_mtx);
+        return;
+    }
+    float sh = (float)g_scr_h.load();
+    Vec3 myPos = me ? obj_pos(me) : obj_pos(cam);
+
+    if (espOn) {
+        if (g_on[F_ESPLINE].load()) tmp.flags |= 1;
+        if (g_on[F_ESPBONE].load()) tmp.flags |= 2;
+        if (g_on[F_ESPHP].load()) tmp.flags |= 4;
+        if (g_on[F_ESPDIR].load()) tmp.flags |= 8;
+    }
+
+    // 骨骼对定义 (HumanBodyBones)
+    static const int bonePairs[][2] = {
+        {10, 9}, {9, 8}, {8, 0}, // Head-Neck, Neck-Chest, Chest-Hips
+        {8, 11}, {11, 13}, {13, 15}, // 左臂
+        {8, 12}, {12, 14}, {14, 16}, // 右臂
+        {0, 1}, {1, 3}, {3, 5}, // 左腿
+        {0, 2}, {2, 4}, {4, 6}  // 右腿
+    };
+    static const int nBonePairs = sizeof(bonePairs) / sizeof(bonePairs[0]);
+
+    auto addEntity = [&](void* ent, int kind, bool isAlly, int hp, int maxHp, void* cgObj) {
+        if (tmp.count >= 80) return;
+        Vec3 rootW = obj_pos(ent);
+        Vec3 topW = rootW + Vec3{0, kind == 3 ? 3.2f : 1.78f, 0};
+        void* headTr = nullptr;
+        if (cgObj && kind != 3) {
+            void* hb = rf<void*>(cgObj, O_cg_head);
+            if (valid_obj(hb)) { headTr = hb; topW = tr_pos(hb); }
+        }
+        float hx, hy, fx, fy;
+        if (!w2s(cam, topW, hx, hy, sh)) return;
+        if (!w2s(cam, rootW, fx, fy, sh)) { fx = hx; fy = hy + 50.0f; }
+        if (hy < -2000 || hy > sh + 2000 || hx < -2000 || hx > (float)g_scr_w.load() + 2000) return;
+
+        EspEnt& e = tmp.ents[tmp.count++];
+        e.type = (float)kind; // 1敌玩家 2友玩家 3NPC 4载具
+        e.hx = hx; e.hy = hy; e.fx = fx; e.fy = fy;
+        float ratio = maxHp > 0 ? (float)hp / (float)maxHp : 1.0f;
+        if (ratio < 0) ratio = 0; if (ratio > 1) ratio = 1;
+        e.hpR = ratio;
+        e.dist = vlen(rootW - myPos);
+        Vec3 cW = rootW + Vec3{0, kind == 3 ? 1.5f : 0.95f, 0};
+        float ccx, ccy;
+        if (w2s(cam, cW, ccx, ccy, sh)) { e.cx = ccx; e.cy = ccy; } else { e.cx = hx; e.cy = (hy + fy) * 0.5f; }
+
+        // 朝向线终点：entity 前方 2.5 米的世界点投影
+        void* tr = get_transform(ent);
+        if (tr && M_tr_fwd.ptr && g_on[F_ESPDIR].load()) {
+            Vec3 fwd = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi);
+            Vec3 ahead = cW + fwd * 2.5f;
+            float ax, ay;
+            if (w2s(cam, ahead, ax, ay, sh)) { e.dxx = ax; e.dxy = ay; } else { e.dxx = e.cx; e.dxy = e.cy; }
+        } else { e.dxx = e.cx; e.dxy = e.cy; }
+
+        // 骨骼线段
+        if (g_on[F_ESPBONE].load() && kind != 3 && valid_obj(cgObj) && M_anim_bone.ptr) {
+            void* anim = rf<void*>(cgObj, O_cg_anim);
+            if (valid_obj(anim)) {
+                void* cacheB[64] = {nullptr};
+                int bIdx[64] = {0, 9, 8, 10, 11, 12, 13, 14, 15, 16, 1, 3, 5, 2, 4, 6}; // 16 unique bones
+                for (int b = 0; b < 16; b++) cacheB[b] = bone_tr(anim, bIdx[b]);
+                // 映射 boneId -> cacheB 索引
+                auto idxOf = [&](int boneId) -> int {
+                    for (int b = 0; b < 16; b++) if (bIdx[b] == boneId) return b;
+                    return -1;
+                };
+                float px[16], py[16]; bool ok[16];
+                for (int b = 0; b < 16; b++) {
+                    ok[b] = cacheB[b] && w2s(cam, tr_pos(cacheB[b]), px[b], py[b], sh);
+                    if (!ok[b]) { px[b] = py[b] = 0; }
+                }
+                int sN = 0;
+                for (int k = 0; k < nBonePairs && sN < 16; k++) {
+                    int ia = idxOf(bonePairs[k][0]), ib = idxOf(bonePairs[k][1]);
+                    if (ia >= 0 && ib >= 0 && ok[ia] && ok[ib]) {
+                        e.segs[sN*4+0] = px[ia]; e.segs[sN*4+1] = py[ia];
+                        e.segs[sN*4+2] = px[ib]; e.segs[sN*4+3] = py[ib];
+                        sN++;
+                    }
+                }
+                e.segN = (float)sN;
+            }
+        }
+        // 标签
+        std::string label;
+        if (kind == 4) {
+            label = std::string("载具");
+        } else if (kind == 3) {
+            label = "NPC";
+        } else {
+            label = u16_to_utf8(rf<void*>(ent, O_pc_pid), 48);
+            if (label.empty()) label = obj_go_name(ent);
+            if (isAlly && label.size() > 0) label = "[友] " + label;
+        }
+        if (label.size() > 60) label = label.substr(0, 60);
+        if (g_on[F_ESPHP].load()) {
+            char tail[48];
+            snprintf(tail, sizeof(tail), kind == 4 ? " HP%d %.0fm" : " %dHP %.0fm", hp, e.dist);
+            label += tail;
+        }
+        if ((int)label.size() > 140) label = label.substr(0, 140);
+        strncpy(e.label, label.c_str(), sizeof(e.label) - 1);
+        e.label[sizeof(e.label) - 1] = 0;
+        (void)isAlly;
+    };
+
+    bool showAlly = (g_mode == 2) ? true : g_on[F_ESPALLY].load();
+    bool showNpc = (g_mode == 2) ? true : g_on[F_ESPNPC].load();
+    bool showVeh = (g_mode == 2) ? true : g_on[F_ESPVEH].load();
+
+    each_dict(dict_players(), [&](void* k, void* v) -> bool {
+        if (!valid_obj(v) || v == me) return true;
+        bool ally = me && same_team(me, v);
+        if (ally && !showAlly) return true;
+        int hp = rf<int>(v, O_pc_health);
+        if (hp < 0) hp = 0;
+        void* cg = rf<void*>(v, O_pc_cg);
+        addEntity(v, ally ? 2 : 1, ally, hp, 100, cg);
+        return true;
+    });
+    if (showNpc) {
+        each_dict(dict_npcs(), [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            int hp = rf<int>(v, O_npc_hp);
+            if (hp <= 0) return true;
+            void* cg = rf<void*>(v, O_npc_cg);
+            addEntity(v, 3, false, hp, 100, cg);
+            return true;
+        });
+    }
+    if (showVeh) {
+        each_dict(dict_vehicles(), [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            addEntity(v, 4, false, rf<int>(v, O_veh_hp), 1000, nullptr);
+            return true;
+        });
+    }
+
+    // 同步更新清道夫可选目标列表（与 scav_fire_once 排序规则一致：按距离升序的非本地玩家）
+    std::vector<TargetCand> tp;
+    collect_candidates(tp, false, false, false, false);
+    std::sort(tp.begin(), tp.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
+    std::vector<std::pair<std::string, float>> names;
+    for (auto& c : tp) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "%s (%.0fm)", c.label.c_str(), c.dist);
+        names.push_back({buf, c.dist});
+    }
+
+    pthread_mutex_lock(&g_esp_mtx);
+    g_esp_snap = tmp;
+    g_scav_target_names.swap(names);
+    pthread_mutex_unlock(&g_esp_mtx);
+}
+
+// ---------------- 武器原值缓存（关闭开关时恢复） ----------------
+struct WOrig {
+    void* w; bool saved = false;
+    int dmg, rng, aimfov, magsz, clipsz; float spread, magf;
+    std::string cls;
+};
+static WOrig g_worig[64];
+static WOrig& worig_for(void* w) {
+    static int rr = 0;
+    for (int i = 0; i < 64; i++) if (g_worig[i].w == w) return g_worig[i];
+    WOrig& o = g_worig[rr]; rr = (rr + 1) % 64;
+    o = WOrig{}; o.w = w;
+    o.dmg = rf<int>(w, O_w_dmg); o.rng = rf<int>(w, O_w_rng);
+    o.aimfov = rf<int>(w, O_w_aimfov); o.magsz = rf<int>(w, O_w_magsz); o.clipsz = rf<int>(w, O_w_clipsz);
+    o.spread = rf<float>(w, O_w_spr); o.magf = rf<float>(w, O_w_mag);
+    o.cls = u16_to_utf8(rf<void*>(w, O_w_cls), 64);
+    o.saved = true;
+    return o;
+}
+
+// ---------------- 功能逻辑 tick（Unity 主线程执行） ----------------
+static bool g_prev_modelclip = false, g_prev_noclip = false, g_prev_fly = false, g_prev_lowg = false, g_prev_vehfly = false;
+static long long g_last_colliders_set = 0, g_last_modelclip = 0, g_last_masss = 0, g_last_exp = 0, g_last_gren = 0;
+static long long g_last_tankfire = 0, g_last_autoaimfire = 0, g_last_repair = 0, g_last_exppulse = 0;
+static int g_respawn_override_frames = 0;
+static Vec3 g_respawn_override_pos = {0,0,0};
+static bool g_has_saved_spawn = false;
+static Vec3 g_saved_spawn_pos = {0,0,0};
+static bool g_infinite_ammo_prev = false, g_crossclass_prev = false;
+
+static void parse_xyz(const std::string& s, Vec3& out, bool& ok) {
+    ok = false;
+    float x, y, z;
+    // 允许逗号/空格/分号分隔
+    std::string t = s;
+    for (auto& ch : t) if (ch == ';' || ch == '|') ch = ',';
+    if (sscanf(t.c_str(), " %f , %f , %f", &x, &y, &z) == 3 ||
+        sscanf(t.c_str(), " %f %f %f", &x, &y, &z) == 3) {
+        if (isfinite(x) && isfinite(y) && isfinite(z) && fabsf(x) < 100000 && fabsf(y) < 100000 && fabsf(z) < 100000) {
+            out = {x, y, z}; ok = true;
+        }
+    }
+}
+
+static void teleport_local(Vec3 p) {
+    void* me = local_player();
+    if (!me) return;
+    obj_set_pos(me, p);
+    void* rb = rf<void*>(me, O_pc_rigid);
+    rb_set_vel(rb, {0, 0, 0});
+    // 同步网络位移字段以减少拉回
+    if (O_pc_netT >= 0) {
+        void* nt = rf<void*>(me, O_pc_netT);
+        // 更新 _recivedPos 没必要（仅插值缓存），移动组件下帧会同步 transform
+        (void)nt;
+    }
+}
+
+static void do_mass_kill(bool includeAllNonLocal) {
+    void* me = local_player();
+    if (!me) return;
+    std::vector<std::string> lines;
+    Vec3 sumPos = obj_pos(me);
+    int n = 0;
+    void* d = dict_players();
+    each_dict(d, [&](void* k, void* v) -> bool {
+        if (!valid_obj(v) || v == me) return true;
+        if (!includeAllNonLocal && same_team(me, v)) return true;
+        std::string gn = obj_go_name(v);
+        if (!gn.empty()) {
+            lines.push_back(gn + ":99999");
+            sumPos = sumPos + obj_pos(v); n++;
+        }
+        return true;
+    });
+    if (g_on[F_AOE_NPC].load()) {
+        each_dict(dict_npcs(), [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            if (rf<int>(v, O_npc_hp) <= 0) return true;
+            std::string gn = obj_go_name(v);
+            if (!gn.empty()) lines.push_back(gn + ":99999");
+            return true;
+        });
+    }
+    if (g_on[F_AOE_VEH].load() || includeAllNonLocal) {
+        each_dict(dict_vehicles(), [&](void* k, void* v) -> bool {
+            if (!valid_obj(v)) return true;
+            std::string gn = obj_go_name(v);
+            if (!gn.empty()) lines.push_back(gn + ":99999");
+            return true;
+        });
+    }
+    if (!lines.empty()) {
+        Vec3 p = obj_pos(me); p.y += 2.0f;
+        send_custom_kill_packet(lines, p, 0);
+    }
+}
+
+// 给本地玩家当前背包加入一把指定型号的武器
+static void give_weapon_model(int modelIdx) {
+    void* me = local_player();
+    if (!me || !M_pcb_CreateW.ptr || modelIdx < 0 || modelIdx >= 19) return;
+    void* pcb = rf<void*>(me, O_pc_pcb);
+    if (!valid_obj(pcb)) return;
+    if (O_pc_health >= 0) { /* ensure alive/initialized */ }
+    void* item = ((void* (*)(void*, int, void*, const void*))M_pcb_CreateW.ptr)(pcb, modelIdx, nullptr, M_pcb_CreateW.mi);
+    if (!valid_obj(item)) { logf("give_weapon_model: CreateWeaponItem returned null for %d", modelIdx); return; }
+    void* list = rf<void*>(pcb, O_pcb_inv);
+    if (!valid_obj(list) || !c_invlist) return;
+    // 找 List<InventoryItem>.Add 方法
+    MRef m_add = RM(c_invlist, "Add", 1);
+    if (m_add.ptr) {
+        ((void (*)(void*, void*, const void*))m_add.ptr)(list, item, m_add.mi);
+        int newSize = *(int*)((char*)list + 24);
+        if (m_add.ptr && newSize > 0 && M_pcb_SelInv.ptr) {
+            // 先把新武器的 allowedClass 放开
+            void* wp = rf<void*>(item, O_ii_w);
+            if (valid_obj(wp) && O_w_cls >= 0 && p_str_new) {
+                wf<void*>(wp, O_w_cls, p_str_new("assault,medic,support,scout,tanker"));
+            }
+            // 新加进背包的武器放一个独立位置（前 3 格可能是默认武器槽），尝试切换到它
+            ((void (*)(void*, int, const void*))M_pcb_SelInv.ptr)(pcb, newSize - 1, M_pcb_SelInv.mi);
+        }
+    }
+}
+
+static void pick_nearest_weapon() {
+    // 从 GameManager.Instance.droppedWeapons (List<Weapon>) 找最近掉落的武器拾取
+    if (!M_gm_getinst.ptr || !M_pcb_PickUp.ptr) return;
+    void* gm = ((void* (*)(const void*))M_gm_getinst.ptr)(M_gm_getinst.mi);
+    void* me = local_player();
+    if (!valid_obj(gm) || !valid_obj(me)) return;
+    int offDropped = FO(c_gm, "droppedWeapons");
+    void* list = rf<void*>(gm, offDropped);
+    void* pcb = rf<void*>(me, O_pc_pcb);
+    if (!valid_obj(list) || !valid_obj(pcb)) return;
+    Vec3 myP = obj_pos(me);
+    void* best = nullptr; float bestD = 100.0f;
+    each_list(list, [&](void* el, int) {
+        if (!valid_obj(el)) return;
+        Vec3 p = obj_pos(el);
+        float d = vlen(p - myP);
+        if (d < bestD) { bestD = d; best = el; }
+    });
+    if (best) ((void (*)(void*, void*, const void*))M_pcb_PickUp.ptr)(pcb, best, M_pcb_PickUp.mi);
+}
+
+static void exec_button(int id) {
+    void* me = local_player();
+    switch (id) {
+        case B_TPXYZ: {
+            Vec3 p; bool ok = false; parse_xyz(get_gstr(T_TPXYZ), p, ok);
+            if (ok) teleport_local(p);
+            break;
+        }
+        case B_TP_FWD: {
+            if (!me) break;
+            void* cam = local_cam();
+            if (cam) {
+                void* tr = get_transform(cam);
+                Vec3 fwd = tr ? ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi) : Vec3{0,0,1};
+                teleport_local(obj_pos(me) + fwd * 30.0f + Vec3{0, 1.0f, 0});
+            }
+            break;
+        }
+        case B_SINKNOW: {
+            if (me) { Vec3 p = obj_pos(me); p.y -= 8.0f; teleport_local(p); }
+            break;
+        }
+        case B_SETRESPAWNHERE: {
+            if (me) {
+                g_saved_spawn_pos = obj_pos(me);
+                g_has_saved_spawn = true;
+                char b[64]; snprintf(b, sizeof(b), "%.1f,%.1f,%.1f", g_saved_spawn_pos.x, g_saved_spawn_pos.y, g_saved_spawn_pos.z);
+                set_gstr(T_RESPAWNXYZ, b);
+                g_on[F_CUSTRES].store(true);
+                logf("Saved custom respawn point %.1f %.1f %.1f", g_saved_spawn_pos.x, g_saved_spawn_pos.y, g_saved_spawn_pos.z);
+            }
+            break;
+        }
+        case B_AOKNOW: do_mass_kill(false); break;
+        case B_NUKEALL: do_mass_kill(true); break;
+        case B_TEAMRED:
+            if (me && M_pc_CmdTeam.ptr) ((void (*)(void*, void*, const void*))M_pc_CmdTeam.ptr)(me, p_str_new("Red"), M_pc_CmdTeam.mi);
+            break;
+        case B_TEAMBLUE:
+            if (me && M_pc_CmdTeam.ptr) ((void (*)(void*, void*, const void*))M_pc_CmdTeam.ptr)(me, p_str_new("Blue"), M_pc_CmdTeam.mi);
+            break;
+        case B_APPLYCLASS:
+            if (me && M_pc_CmdClass.ptr) {
+                int cls = g_int[S_CLASSSEL].load();
+                if (cls < 0 || cls > 4) cls = 0;
+                ((void (*)(void*, int, const void*))M_pc_CmdClass.ptr)(me, cls, M_pc_CmdClass.mi);
+            }
+            break;
+        case B_GIVEWEAPON: give_weapon_model(g_int[S_WEAPONSEL].load()); break;
+        case B_PICKNEARWEAPON: pick_nearest_weapon(); break;
+        case B_THROWGRENADE: {
+            if (me) {
+                void* pcb = rf<void*>(me, O_pc_pcb);
+                if (valid_obj(pcb) && M_pcb_Grenade.ptr) ((void (*)(void*, const void*))M_pcb_Grenade.ptr)(pcb, M_pcb_Grenade.mi);
+            }
+            break;
+        }
+        case B_GRENADE10: {
+            if (me) {
+                void* pcb = rf<void*>(me, O_pc_pcb);
+                if (valid_obj(pcb) && M_pcb_Grenade.ptr) {
+                    for (int i = 0; i < 10; i++) ((void (*)(void*, const void*))M_pcb_Grenade.ptr)(pcb, M_pcb_Grenade.mi);
+                }
+            }
+            break;
+        }
+        case B_EXPNOW: send_visual_explosions(12, 25.0f); break;
+        case B_ENTERNEARVEH: {
+            if (me) {
+                void* pv = rf<void*>(me, O_pc_pv);
+                if (valid_obj(pv)) {
+                    void* best = nullptr; float bestD = 100000.0f;
+                    Vec3 myP = obj_pos(me);
+                    each_dict(dict_vehicles(), [&](void* k, void* v) -> bool {
+                        if (!valid_obj(v)) return true;
+                        float d = vlen(obj_pos(v) - myP);
+                        if (d < bestD) { bestD = d; best = v; }
+                        return true;
+                    });
+                    if (best) {
+                        Vec3 vp = obj_pos(best);
+                        teleport_local(vp + Vec3{0, 1.5f, 0}); // 挪到载具旁边，距离检查必过
+                        // 座位宽限字段设置，优先驾驶员位
+                        // seatGraceVehicleId 用 vehicle netId
+                        uint32_t vnid = get_netid(best);
+                        wf<uint32_t>(pv, O_pv_sgv, vnid);
+                        wf<int>(pv, O_pv_sgs, 0);
+                        wf<float>(pv, O_pv_sgt, 9999.0f);
+                        wf<uint32_t>(pv, O_pv_cvid, vnid);
+                        if (M_pv_GetInOut.ptr) ((void (*)(void*, const void*))M_pv_GetInOut.ptr)(pv, M_pv_GetInOut.mi);
+                    }
+                }
+            }
+            break;
+        }
+        case B_VEHTPXYZ:
+        case B_VEHTPFWD: {
+            if (me) {
+                void* pv = rf<void*>(me, O_pc_pv);
+                if (valid_obj(pv)) {
+                    void* veh = rf<void*>(pv, O_pv_cv);
+                    Vec3 targetP; bool ok = true;
+                    if (id == B_VEHTPFWD) {
+                        Vec3 base = veh ? obj_pos(veh) : obj_pos(me);
+                        void* cam = local_cam();
+                        Vec3 fwd = cam ? ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(get_transform(cam), M_tr_fwd.mi) : Vec3{0,0,1};
+                        fwd.y = 0; fwd = vnorm(fwd);
+                        targetP = base + fwd * 30.0f + Vec3{0, 3.0f, 0};
+                    } else {
+                        ok = false; parse_xyz(get_gstr(T_TPXYZ), targetP, ok);
+                        if (!ok) break;
+                    }
+                    if (veh) {
+                        obj_set_pos(veh, targetP);
+                        void* vrb = M_veh_GetRb.ptr ? ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi) : nullptr;
+                        rb_set_vel(vrb, {0,0,0});
+                        if (M_pv_CmdSyncTr.ptr) {
+                            uint32_t cvid = rf<uint32_t>(pv, O_pv_cvid);
+                            int seat = rf<int>(pv, O_pv_cvs);
+                            (void)seat;
+                            ((void (*)(void*, uint32_t, Vec3, Vec3, Vec3, float, float, const void*))M_pv_CmdSyncTr.ptr)(pv, cvid, targetP, Vec3{0,0,0}, Vec3{0,0,0}, 0.0f, 0.0f, M_pv_CmdSyncTr.mi);
+                        }
+                    } else {
+                        obj_set_pos(me, targetP);
+                    }
+                }
+            }
+            break;
+        }
+        case B_INJECTMAP: {
+            if (!M_mm_getinst.ptr) break;
+            void* mm = ((void* (*)(const void*))M_mm_getinst.ptr)(M_mm_getinst.mi);
+            std::string raw = get_gstr(T_MAPDATA);
+            if (!valid_obj(mm) || raw.empty()) break;
+            // 把分号换成分行，构造 C# string[]
+            std::vector<std::string> rows;
+            std::string cur;
+            for (char ch : raw) {
+                if (ch == ';' || ch == '\n') { if (!cur.empty()) { rows.push_back(cur); cur.clear(); } }
+                else cur.push_back(ch);
+            }
+            if (!cur.empty()) rows.push_back(cur);
+            if (rows.empty()) break;
+            // 用 il2cpp_array_new 或 Array 创建? 使用 il2cpp_runtime_invoke 过 Array.CreateInstance 太繁琐；
+            // 直接用 il2cpp 导出的 il2cpp_array_new(type, length)！
+            // 在 init 时拿 string 类型的 Il2CppClass* 保存。
+            if (g_str_class && p_array_new) {
+                void* arr = p_array_new(g_str_class, (int)rows.size());
+                for (size_t i = 0; i < rows.size(); i++) {
+                    void* s = p_str_new(rows[i].c_str());
+                    void** elems = (void**)((char*)arr + 0x20);
+                    elems[i] = s;
+                }
+                MRef setMd = RM(c_mm, "set_CustomMapData", 1);
+                if (setMd.ptr) ((void (*)(void*, void*, const void*))setMd.ptr)(mm, arr, setMd.mi);
+                if (M_mm_LoadMap.ptr) {
+                    void* coro = ((void* (*)(void*, const void*))M_mm_LoadMap.ptr)(mm, M_mm_LoadMap.mi);
+                    // StartCoroutine(IEnumerator)
+                    MRef m_sc = RM(c_comp, "StartCoroutine", 1);
+                    if (coro && m_sc.ptr) ((void* (*)(void*, void*, const void*))m_sc.ptr)(mm, coro, m_sc.mi);
+                }
+                logf("Injected custom map rows=%zu", rows.size());
+            }
+            break;
+        }
+        case B_SPAWNOBJ: {
+            if (!M_mm_getinst.ptr || !M_mm_SpawnObj.ptr) break;
+            void* mm = ((void* (*)(const void*))M_mm_getinst.ptr)(M_mm_getinst.mi);
+            if (!valid_obj(mm)) break;
+            std::string s = get_gstr(T_SPAWNSTR);
+            std::string name; Vec3 pos; bool hasPos = false;
+            // 解析 "名称,x,y,z" 或纯名称
+            size_t comma = s.find(',');
+            if (comma != std::string::npos) {
+                name = s.substr(0, comma);
+                bool ok = false; parse_xyz(s.substr(comma + 1), pos, ok); hasPos = ok;
+            } else name = s;
+            while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+            while (!name.empty() && name.back() == ' ') name.pop_back();
+            if (name.empty()) break;
+            if (!hasPos) {
+                void* cam = local_cam();
+                Vec3 fwd = {0,0,1};
+                if (cam) fwd = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(get_transform(cam), M_tr_fwd.mi);
+                pos = obj_pos(me ? me : cam) + fwd * 20.0f;
+            }
+            ((void (*)(void*, void*, Vec3, Vec3, Vec3, void*, const void*))M_mm_SpawnObj.ptr)(
+                mm, p_str_new(name.c_str()), pos, Vec3{0,0,0}, Vec3{1,1,1}, p_str_new(""), M_mm_SpawnObj.mi);
+            logf("Spawned object %s at %.1f %.1f %.1f", name.c_str(), pos.x, pos.y, pos.z);
+            break;
+        }
+        case B_COVERING: {
+            if (!M_mm_getinst.ptr || !M_mm_SpawnObj.ptr || !me) break;
+            void* mm = ((void* (*)(const void*))M_mm_getinst.ptr)(M_mm_getinst.mi);
+            if (!valid_obj(mm)) break;
+            // 从 MapManager.objectPrefabs 里取真实存在的 prefab 名字
+            int oPrefabs = FO(c_mm, "objectPrefabs");
+            void* list = rf<void*>(mm, oPrefabs);
+            std::vector<std::string> names;
+            each_list(list, [&](void* el, int) {
+                if (valid_obj(el)) {
+                    std::string n = obj_go_name(el);
+                    if (!n.empty() && names.size() < 40) names.push_back(n);
+                }
+            });
+            if (names.empty()) { logf("objectPrefabs empty for cover ring"); break; }
+            Vec3 myP = obj_pos(me);
+            for (int i = 0; i < 12; i++) {
+                float ang = i * 6.2831853f / 12.0f;
+                Vec3 p = { myP.x + cosf(ang) * 14.0f, myP.y, myP.z + sinf(ang) * 14.0f };
+                std::string& nm = names[i % names.size()];
+                ((void (*)(void*, void*, Vec3, Vec3, Vec3, void*, const void*))M_mm_SpawnObj.ptr)(
+                    mm, p_str_new(nm.c_str()), p, Vec3{0, 0, 0}, Vec3{1,1,1}, p_str_new(""), M_mm_SpawnObj.mi);
+            }
+            logf("Spawned cover ring with %zu prefab names", names.size());
+            break;
+        }
+        case B_DUMPPREFABS: {
+            if (!M_mm_getinst.ptr) break;
+            void* mm = ((void* (*)(const void*))M_mm_getinst.ptr)(M_mm_getinst.mi);
+            if (!valid_obj(mm)) break;
+            void* list = rf<void*>(mm, FO(c_mm, "objectPrefabs"));
+            std::string all;
+            int cnt = 0;
+            each_list(list, [&](void* el, int) {
+                if (valid_obj(el)) { all += obj_go_name(el); all += "\n"; cnt++; }
+            });
+            logf("=== MAP OBJECT PREFABS (%d) ===\n%s=== END PREFABS ===", cnt, all.c_str());
+            break;
+        }
+        case B_SPAWNVEH: {
+            if (!M_gm_getinst.ptr || !M_gm_SpawnVeh.ptr) break;
+            void* gm = ((void* (*)(const void*))M_gm_getinst.ptr)(M_gm_getinst.mi);
+            void* cam = local_cam();
+            if (!valid_obj(gm)) break;
+            Vec3 base = obj_pos(me ? me : cam);
+            Vec3 fwd = {0,0,1};
+            if (cam) fwd = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(get_transform(cam), M_tr_fwd.mi);
+            fwd.y = 0; fwd = vnorm(fwd);
+            Vec3 sp = base + fwd * 15.0f;
+            // SpawnVehicle(VehicleModel _model, Vector3 _pos, Vector3 _rot, bool _markNpc) -> enum 作为 int 传递
+            ((uint32_t (*)(void*, int, Vec3, Vec3, bool, const void*))M_gm_SpawnVeh.ptr)(gm, 1, sp, Vec3{0,0,0}, false, M_gm_SpawnVeh.mi);
+            logf("SpawnVehicle shermanFirefly at %.1f %.1f %.1f", sp.x, sp.y, sp.z);
+            break;
+        }
+    }
+}
+
+
+
+// ---------------- Hooks ----------------
+// Dobby 对返回值 int 的函数用对应签名
+static int h_il2cpp_init_wrap(const char* name) {
+    int r = o_il2cpp_init ? o_il2cpp_init(name) : 0;
+    g_il2cpp_inited.store(true);
+    logf("il2cpp_init finished, r=%d", r);
+    return r;
+}
+
+static void h_PC_Update(void* self, const void* m) {
+    if (!o_PC_Update) return;
+    o_PC_Update(self, m);
+    if (!g_core_ready.load()) return;
+    void* me = local_player();
+    if (!me || self != me) return;
+
+    // 无敌
+    if (g_on[F_GOD].load()) {
+        wf<int>(self, O_pc_health, 100);
+        wf<uint8_t>(self, O_pc_dead, 0);
+        wf<float>(self, O_pc_hcCd, 0.0f);
+    }
+    // 快速回血 / 无冷却
+    if (g_on[F_FASTHEAL].load() || g_on[F_HEALNOCd].load()) {
+        wf<float>(self, O_pc_hcCd, 0.0f);
+        int h = rf<int>(self, O_pc_health);
+        if (g_on[F_FASTHEAL].load() && h > 0 && h < 100) {
+            h += 3; if (h > 100) h = 100;
+            wf<int>(self, O_pc_health, h);
+        }
+    }
+    // 无镜头抖动
+    if (g_on[F_NOSHAKE].load()) {
+        wf<float>(self, O_pc_shake, 0.0f);
+    }
+    // 无压制（HUD 与 GameManager 的压抑参数）
+    if (g_on[F_NOSUPPRESS].load()) {
+        void* hud = rf<void*>(self, O_pc_hud);
+        if (valid_obj(hud)) { wf<float>(hud, O_hud_supp, 0.0f); wf<float>(hud, O_hud_vig, 0.0f); }
+        void* gm = M_gm_getinst.ptr ? ((void* (*)(const void*))M_gm_getinst.ptr)(M_gm_getinst.mi) : nullptr;
+        if (valid_obj(gm)) {
+            if (O_gm_gray >= 0) wf<float>(gm, O_gm_gray, 0.0f);
+            if (O_gm_blur >= 0) memset((char*)gm + O_gm_blur, 0, 8);
+        }
+    }
+    // 无视安全部署倒计时
+    if (g_on[F_SKIPDEPLOY].load()) {
+        wf<uint8_t>(self, O_pc_deploy, 1);
+        wf<float>(self, O_pc_respT, 0.0f);
+    }
+    // 防踢与投票保护
+    if (g_on[F_ANTIKICK].load()) {
+        wf<uint8_t>(self, O_pc_voted, 0);
+        wf<uint8_t>(self, O_pc_vkicked, 0);
+        wf<int>(self, O_pc_bfired, 0);
+        wf<int>(self, O_pc_gthrown, 0);
+        wf<int>(self, O_pc_rdone, 0);
+        wf<int>(self, O_pc_krate, 0);
+        wf<int>(self, O_pc_drate, 0);
+        wf<int>(self, O_pc_erate, 0);
+        wf<int>(self, O_pc_nrate, 0);
+        wf<int>(self, O_pc_pw, 0);
+        wf<int>(self, O_pc_tkw, 0);
+    }
+
+    // 无限手雷与道具滥用：补背包中手雷(type==2)及其它物品数量
+    void* pcb = rf<void*>(self, O_pc_pcb);
+    if (valid_obj(pcb)) {
+        bool infG = g_on[F_INFGRENADE].load();
+        bool abuse = g_on[F_ITEMABUSE].load();
+        if (infG || abuse) {
+            each_list(rf<void*>(pcb, O_pcb_inv), [&](void* item, int) {
+                if (!valid_obj(item)) return;
+                int type = rf<int>(item, O_ii_type);
+                if (type == 2 && infG) wf<int>(item, O_ii_amt, 99);
+                else if (abuse) wf<int>(item, O_ii_amt, 99);
+            });
+        }
+    }
+
+    // 移动状态处理（碰撞器开关恢复）
+    bool noclip = g_on[F_WALLCLIP].load() || g_on[F_SINK].load();
+    if (noclip != g_prev_noclip || (noclip && now_ms() - g_last_colliders_set > 500)) {
+        g_last_colliders_set = now_ms();
+        if (M_pc_SetColliders.ptr) {
+            ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(self, !noclip, M_pc_SetColliders.mi);
+        }
+        g_prev_noclip = noclip;
+    }
+    // 穿模型：禁用其它玩家的碰撞体（不碰自己的地面碰撞）
+    if (g_on[F_MODELCLIP].load()) {
+        long long t = now_ms();
+        if (t - g_last_modelclip > 1000) {
+            g_last_modelclip = t;
+            each_dict(dict_players(), [&](void* k, void* v) -> bool {
+                if (valid_obj(v) && v != me && M_pc_SetColliders.ptr)
+                    ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(v, false, M_pc_SetColliders.mi);
+                return true;
+            });
+        }
+        g_prev_modelclip = true;
+    } else if (g_prev_modelclip) {
+        g_prev_modelclip = false;
+        each_dict(dict_players(), [&](void* k, void* v) -> bool {
+            if (valid_obj(v) && v != me && M_pc_SetColliders.ptr)
+                ((void (*)(void*, bool, const void*))M_pc_SetColliders.ptr)(v, true, M_pc_SetColliders.mi);
+            return true;
+        });
+    }
+
+    // 重生定点覆盖（RpcRespawn 触发后前 45 帧锁定坐标）
+    if (g_respawn_override_frames > 0) {
+        g_respawn_override_frames--;
+        Vec3 p = g_respawn_override_pos;
+        obj_set_pos(self, p);
+        void* rb = rf<void*>(self, O_pc_rigid);
+        rb_set_vel(rb, {0, 0, 0});
+    }
+
+    // 载具功能（本地玩家驾驶载具时）
+    void* pv = rf<void*>(self, O_pc_pv);
+    if (valid_obj(pv)) {
+        void* veh = rf<void*>(pv, O_pv_cv);
+        long long t = now_ms();
+        if (valid_obj(veh)) {
+            if (g_on[F_INSTREPAIR].load()) {
+                if (t - g_last_repair > 800) {
+                    g_last_repair = t;
+                    if (M_veh_Repair.ptr) ((void (*)(void*, int, const void*))M_veh_Repair.ptr)(veh, 9999, M_veh_Repair.mi);
+                    wf<uint8_t>(pv, O_pv_rep, 0);
+                    wf<float>(pv, O_pv_rst, 0.0f);
+                    wf<float>(pv, O_pv_rrt, 0.0f);
+                }
+            }
+            if (g_on[F_TANKFIRE].load()) {
+                int interval = g_int[S_TANKINT].load();
+                if (interval < 80) interval = 80;
+                if (t - g_last_tankfire >= interval) {
+                    g_last_tankfire = t;
+                    int seat = rf<int>(pv, O_pv_cvs);
+                    if (M_veh_LocalShoot.ptr) ((void (*)(void*, int, const void*))M_veh_LocalShoot.ptr)(veh, seat, M_veh_LocalShoot.mi);
+                    if (M_pv_CmdVehShoot.ptr) {
+                        uint32_t cvid = rf<uint32_t>(pv, O_pv_cvid);
+                        ((void (*)(void*, uint32_t, int, const void*))M_pv_CmdVehShoot.ptr)(pv, cvid, seat, M_pv_CmdVehShoot.mi);
+                    }
+                }
+            }
+            if (g_on[F_TURRETAIM].load()) {
+                Vec3 wp, dc;
+                if (find_aim_target(wp, dc, nullptr, nullptr) && O_veh_lap >= 0) {
+                    // 写入载具本地瞄准点字段（Vector3）
+                    memcpy((char*)veh + O_veh_lap, &wp, sizeof(Vec3));
+                }
+            }
+        }
+        // 飞车重力切换
+        bool vehfly = g_on[F_VEHFLY].load();
+        if (vehfly != g_prev_vehfly) {
+            if (valid_obj(veh) && M_veh_GetRb.ptr) {
+                void* vrb = ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi);
+                rb_set_grav(vrb, !vehfly);
+            }
+            g_prev_vehfly = vehfly;
+        }
+    }
+
+    // 标记允许跨职业字符串
+    if (g_on[F_CROSSCLASS].load() && valid_obj(pcb)) {
+        void* list = rf<void*>(pcb, O_pcb_inv);
+        each_list(list, [&](void* item, int) {
+            if (!valid_obj(item)) return;
+            void* wp = rf<void*>(item, O_ii_w);
+            if (valid_obj(wp) && O_w_cls >= 0) {
+                void* cur = rf<void*>(wp, O_w_cls);
+                std::string s = u16_to_utf8(cur, 128);
+                if (s.find("scout") == std::string::npos || s.find("tanker") == std::string::npos) {
+                    if (p_str_new) wf<void*>(wp, O_w_cls, p_str_new("assault,medic,support,scout,tanker"));
+                }
+            }
+        });
+    }
+}
+
+static void h_PC_LateUpdate(void* self, const void* m) {
+    if (!o_PC_LateUpdate) return;
+    o_PC_LateUpdate(self, m);
+    if (!g_core_ready.load() || !g_on[F_WIDEFOV].load()) return;
+    void* me = local_player();
+    if (!me || self != me) return;
+    float fov = (float)g_int[S_FOV].load();
+    if (fov < 50.0f) fov = 50.0f;
+    if (fov > 175.0f) fov = 175.0f;
+    wf<float>(self, O_pc_fov, fov);
+    void* cam = rf<void*>(self, O_pc_lcam);
+    if (valid_obj(cam) && M_cam_setfov.ptr) {
+        ((void (*)(void*, float, const void*))M_cam_setfov.ptr)(cam, fov, M_cam_setfov.mi);
+    }
+}
+
+static void h_PC_FixedUpdate(void* self, const void* m) {
+    if (!o_PC_FixedUpdate) return;
+    o_PC_FixedUpdate(self, m);
+    if (!g_core_ready.load()) return;
+    void* me = local_player();
+    if (!me || self != me) return;
+
+    void* rb = rf<void*>(self, O_pc_rigid);
+    if (!valid_obj(rb)) return;
+
+    float inX = rf<float>(self, O_pc_inX), inY = rf<float>(self, O_pc_inY);
+    bool noclip = g_on[F_WALLCLIP].load();
+    bool fly = g_on[F_FLY].load() || noclip;
+    bool sink = g_on[F_SINK].load();
+    bool lowg = g_on[F_LOWG].load();
+
+    if (fly || sink) {
+        rb_set_grav(rb, false);
+        Vec3 moveDir = {0,0,0};
+        void* cam = local_cam();
+        if (cam && M_tr_fwd.ptr) {
+            void* tr = get_transform(cam);
+            Vec3 cf = tr ? ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(tr, M_tr_fwd.mi) : Vec3{0,0,1};
+            Vec3 cr = tr && M_tr_right.ptr ? ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(tr, M_tr_right.mi) : Vec3{1,0,0};
+            float spd = fly ? 16.0f : 6.0f;
+            moveDir = cf * (inY * spd) + cr * (inX * spd);
+            if (sink) moveDir.y -= 4.0f; // 钻地模式持续下潜
+        }
+        rb_set_vel(rb, moveDir);
+        g_prev_fly = fly;
+        g_prev_lowg = false;
+        return;
+    }
+    if (g_prev_fly) {
+        rb_set_grav(rb, true);
+        rb_set_vel(rb, rb_get_vel(rb)); // 退出飞行时清零残余悬停速度
+        g_prev_fly = false;
+    }
+    if (lowg) {
+        // 低重力：取消原生重力，用更小的人工加速度替代
+        rb_set_grav(rb, false);
+        Vec3 v = rb_get_vel(rb);
+        v.y -= 0.05f;
+        if (v.y < -8.0f) v.y = -8.0f;
+        rb_set_vel(rb, v);
+        g_prev_lowg = true;
+        // 滑步：移动时给予水平加速
+        if (g_on[F_SLIDE].load() && (fabsf(inX) + fabsf(inY) > 0.1f)) {
+            Vec3 v2 = v;
+            if (v.x*v.x + v.z*v.z < 625.0f) { v2.x *= 1.12f; v2.z *= 1.12f; rb_set_vel(rb, v2); }
+        }
+        return;
+    }
+    if (g_prev_lowg) { rb_set_grav(rb, true); g_prev_lowg = false; }
+
+    // 普通重力下滑步
+    if (g_on[F_SLIDE].load() && (fabsf(inX) + fabsf(inY) > 0.1f)) {
+        Vec3 v = rb_get_vel(rb);
+        if (v.x*v.x + v.z*v.z < 400.0f) { v.x *= 1.1f; v.z *= 1.1f; rb_set_vel(rb, v); }
+    }
+
+    // 载具飞车
+    if (g_on[F_VEHFLY].load()) {
+        void* pv = rf<void*>(self, O_pc_pv);
+        void* veh = valid_obj(pv) ? rf<void*>(pv, O_pv_cv) : nullptr;
+        if (valid_obj(veh) && M_veh_GetRb.ptr) {
+            void* vrb = ((void* (*)(void*, const void*))M_veh_GetRb.ptr)(veh, M_veh_GetRb.mi);
+            if (valid_obj(vrb)) {
+                rb_set_grav(vrb, false);
+                Vec3 vv = {0,0,0};
+                void* cam = local_cam();
+                if (cam && (fabsf(inX) + fabsf(inY) > 0.05f)) {
+                    Vec3 cf = ((Vec3 (*)(void*, const void*))M_tr_fwd.ptr)(get_transform(cam), M_tr_fwd.mi);
+                    Vec3 cr = ((Vec3 (*)(void*, const void*))M_tr_right.ptr)(get_transform(cam), M_tr_right.mi);
+                    vv = cf * (inY * 20.0f) + cr * (inX * 14.0f);
+                } else {
+                    vv = {0, 0, 0};
+                }
+                rb_set_vel(vrb, vv);
+            }
+        }
+    }
+}
+
+static void h_PC_Movement(void* self, const void* m) {
+    if (!o_PC_Movement) return;
+    bool mod = false;
+    float* sp = nullptr; float old = 0;
+    void* me = local_player();
+    if (g_core_ready.load() && me && self == me) {
+        bool spdOn = g_on[F_SPEED].load(), slowOn = g_on[F_SLOW].load();
+        if (spdOn || slowOn) {
+            sp = (float*)((char*)self + O_pc_speed);
+            if (O_pc_speed >= 0) {
+                old = *sp;
+                float mult = spdOn ? (g_int[S_SPEED].load() / 100.0f) : 0.45f;
+                if (mult < 0.05f) mult = 0.05f;
+                *sp = old * mult;
+                mod = true;
+            }
+        }
+    }
+    o_PC_Movement(self, m);
+    if (mod && sp) *sp = old;
+}
+
+static bool h_PC_IsGrounded(void* self, const void* m) {
+    if (g_on[F_INFJUMP].load() && g_core_ready.load()) {
+        void* me = local_player();
+        if (me && self == me) return true;
+    }
+    return o_PC_IsGrounded ? o_PC_IsGrounded(self, m) : false;
+}
+
+static bool h_PC_SafeToDeploy(void* self, Vec3 pos, const void* m) {
+    void* me = local_player();
+    if (g_on[F_SKIPDEPLOY].load() && me && self == me) return true;
+    return o_PC_SafeToDeploy ? o_PC_SafeToDeploy(self, pos, m) : true;
+}
+
+static void h_PC_RpcRespawn(void* self, void* str, uint32_t veh, const void* m) {
+    if (o_PC_RpcRespawn) o_PC_RpcRespawn(self, str, veh, m);
+    void* me = local_player();
+    if (!me || self != me) return;
+    if (g_on[F_CUSTRES].load()) {
+        Vec3 p; bool ok = false;
+        parse_xyz(get_gstr(T_RESPAWNXYZ), p, ok);
+        if (g_has_saved_spawn && !g_on[F_CUSTRES].load()) { p = g_saved_spawn_pos; ok = true; }
+        if (ok) {
+            if (g_on[F_AIRRES].load()) p.y += 80.0f;
+            g_respawn_override_pos = p;
+            g_respawn_override_frames = 45;
+        }
+    } else if (g_on[F_AIRRES].load() && O_pc_cpos >= 0) {
+        Vec3 cp = rf<Vec3>(self, O_pc_cpos);
+        cp.y += 80.0f;
+        wf<Vec3>(self, O_pc_cpos, cp);
+        g_respawn_override_pos = cp;
+        g_respawn_override_frames = 30;
+    }
+}
+
+static void h_GM_VoteKick(void* self, uint32_t id, uint32_t by, const void* m) {
+    void* me = local_player();
+    if (g_on[F_ANTIKICK].load() && me && get_netid(me) == id) {
+        return; // 针对我的投票踢出不在本地弹窗/标记
+    }
+    if (o_GM_VoteKick) o_GM_VoteKick(self, id, by, m);
+}
+
+static void h_CKL(void* issuedP, void* issuedNPC, void* targetP, void* targetNPC,
+                  int dmgType, int weaponID, int dmg, int headshot, uint32_t vehID, const void* m) {
+    if (g_core_ready.load()) {
+        void* me = local_player();
+        if (me) {
+            // 无敌：本地玩家不受伤
+            if (g_on[F_GOD].load() && targetP == me && vehID == 0) return;
+            // 载具无敌：当前乘坐载具不受伤（或自己所有载具）
+            if (g_on[F_VEHGOD].load() && vehID != 0) {
+                void* pv = rf<void*>(me, O_pc_pv);
+                if (valid_obj(pv) && vehID == rf<uint32_t>(pv, O_pv_cvid)) return;
+            }
+        }
+    }
+    if (o_CKL) o_CKL(issuedP, issuedNPC, targetP, targetNPC, dmgType, weaponID, dmg, headshot, vehID, m);
+}
+
+// 出伤修改：CmdDamageEntities 由本地玩家发起时调整 _dmg，并在秒杀开启时追加高伤害收割包
+static void h_CmdDamage(void* self, uint8_t dmgType, uint8_t weaponID, uint8_t dmg,
+                        uint32_t target, uint8_t isNPC, void* data, const void* m) {
+    void* me = local_player();
+    bool isMine = me && self == me;
+    uint8_t outDmg = dmg;
+    if (isMine && g_core_ready.load()) {
+        if (g_on[F_ONEHIT].load()) outDmg = 255;
+        else if (g_on[F_DMGMUL].load()) {
+            int mul = g_int[S_DMGMUL].load();
+            int v = (int)dmg * mul / 100;
+            outDmg = (uint8_t)(v > 255 ? 255 : v);
+        }
+    }
+    if (o_CmdDamage) o_CmdDamage(self, dmgType, weaponID, outDmg, target, isNPC, data, m);
+
+    // 秒杀附加包：普通子弹(非群伤包)命中目标时，发送一发 dmgType=5 的伤害以彻底秒掉（防倍率被服务端/其它客户端缩放）
+    if (isMine && g_core_ready.load() && g_on[F_ONEHIT].load()) {
+        if (dmgType != 5 && dmgType != 3 && target != 0 && target != get_netid(me)) {
+            // 找目标的 gameObject.name
+            std::string gn;
+            Vec3 tPos = obj_pos(me);
+            void* tp = (M_pm_GetById.ptr) ? ((void* (*)(uint32_t, const void*))M_pm_GetById.ptr)(target, M_pm_GetById.mi) : nullptr;
+            if (valid_obj(tp)) {
+                gn = obj_go_name(tp);
+                tPos = obj_pos(tp);
+            } else {
+                void* tn = (M_nm_GetById.ptr) ? ((void* (*)(uint32_t, const void*))M_nm_GetById.ptr)(target, M_nm_GetById.mi) : nullptr;
+                if (valid_obj(tn)) { gn = obj_go_name(tn); tPos = obj_pos(tn); }
+            }
+            if (!gn.empty()) {
+                std::vector<std::string> lns;
+                lns.push_back(gn + ":9999");
+                // 直接调跳板 o_CmdDamage 避免重入本 hook
+                std::string dataStr;
+                char head[64]; snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", tPos.x, tPos.y, tPos.z);
+                dataStr = head + lns[0] + "\n";
+                void* s = p_str_new(dataStr.c_str());
+                if (s) o_CmdDamage(self, 5, weaponID, 0, 0, 0, s, M_pc_CmdDmg.mi);
+            }
+        }
+    }
+}
+
+static void h_W_Update(void* self, const void* m) {
+    if (!o_W_Update) return;
+    o_W_Update(self, m);
+    if (!g_core_ready.load()) return;
+    void* me = local_player();
+    void* pl = rf<void*>(self, O_w_pl);
+    if (!me || pl != me) return;
+
+    WOrig& wo = worig_for(self);
+    bool ammo = g_on[F_INFAMMO].load(), nr = g_on[F_NORELOAD].load();
+    int magSize = rf<int>(self, O_w_magsz);
+    if (magSize <= 0 || magSize > 500) magSize = 100;
+    if (ammo) {
+        wf<int>(self, O_w_ammo, 999);
+        wf<int>(self, O_w_magcnt, 999);
+    }
+    if (nr || ammo) {
+        wf<uint8_t>(self, O_w_isrl, 0);
+    }
+    if (g_on[F_NOOVERHEAT].load()) {
+        wf<float>(self, O_w_oh, 0.0f);
+        wf<uint8_t>(self, O_w_ohb, 0);
+    }
+    if (g_on[F_RAPIDFIRE].load()) {
+        wf<float>(self, O_w_cd, 0.0f);
+        int baseFr = 60; // 不依赖 fireRate 具体语义，火cooldown清零在 WeaponShoot 内同样生效
+        (void)baseFr;
+    }
+    // 无散布
+    if (g_on[F_NOSPREAD].load()) wf<float>(self, O_w_spr, 0.0f);
+    else wf<float>(self, O_w_spr, wo.spread);
+
+    // 伤害 / 距离 / 瞄具倍率（缓存原值以便关闭恢复）
+    int dmg = wo.dmg;
+    if (g_on[F_ONEHIT].load()) dmg = 500;
+    else if (g_on[F_DMGMUL].load()) dmg = wo.dmg * g_int[S_DMGMUL].load() / 100;
+    wf<int>(self, O_w_dmg, dmg > 0 ? dmg : 1);
+
+    wf<int>(self, O_w_rng, g_on[F_NODIST].load() ? 999999 : wo.rng);
+
+    if (g_on[F_NOSCOPETUNNEL].load()) {
+        wf<int>(self, O_w_aimfov, 60);   // 放大镜内视野，去除管状视野限制
+        wf<float>(self, O_w_mag, 1.0f);  // 固定 1 倍放大倍率
+    } else {
+        wf<int>(self, O_w_aimfov, wo.aimfov);
+        wf<float>(self, O_w_mag, wo.magf);
+    }
+}
+
+static void h_W_Reload(void* self, const void* m) {
+    void* pl = rf<void*>(self, O_w_pl);
+    void* me = local_player();
+    if ((g_on[F_NORELOAD].load() || g_on[F_INFAMMO].load()) && me && pl == me) {
+        wf<int>(self, O_w_ammo, 999);
+        wf<int>(self, O_w_magcnt, 999);
+        wf<uint8_t>(self, O_w_isrl, 0);
+        return;
+    }
+    if (o_W_Reload) o_W_Reload(self, m);
+}
+
+static void h_W_CheckEmpty(void* self, const void* m) {
+    void* pl = rf<void*>(self, O_w_pl);
+    void* me = local_player();
+    if (g_on[F_INFAMMO].load() && me && pl == me) {
+        wf<int>(self, O_w_ammo, 999);
+        wf<int>(self, O_w_magcnt, 999);
+        return;
+    }
+    if (o_W_CheckEmpty) o_W_CheckEmpty(self, m);
+}
+
+static void h_W_FireBullet(void* self, Vec3 shootDir, const void* m) {
+    Vec3 dir = shootDir;
+    if (g_core_ready.load() && g_on[F_SILENTAIM].load()) {
+        void* pl = rf<void*>(self, O_w_pl);
+        void* me = local_player();
+        if (me && pl == me) {
+            Vec3 wp, dc, sd;
+            if (find_aim_target(wp, dc, self, &sd)) dir = sd;
+        }
+    }
+    if (o_W_FireBullet) o_W_FireBullet(self, dir, m);
+}
+
+static void h_Gadget_Update(void* self, const void* m) {
+    if (!o_Gadget_Update) return;
+    o_Gadget_Update(self, m);
+    if (!g_core_ready.load()) return;
+    void* me = local_player();
+    void* pl = rf<void*>(self, O_g_pl);
+    if (!me || pl != me) return;
+    if (g_on[F_INFAMMO].load()) { wf<int>(self, O_g_ammo, 999); wf<int>(self, O_g_magcnt, 999); }
+    if (g_on[F_NORELOAD].load()) wf<uint8_t>(self, O_g_isrl, 0);
+    if (g_on[F_RAPIDFIRE].load()) wf<float>(self, O_g_cd, 0.0f);
+    if (g_on[F_NODIST].load()) wf<int>(self, O_g_rng, 99999);
+    if (g_on[F_ONEHIT].load()) wf<int>(self, O_g_dmg, 500);
+    if (g_on[F_NOSCOPETUNNEL].load()) { wf<int>(self, O_g_aimfov, 60); wf<float>(self, O_g_mag, 1.0f); }
+    if (g_on[F_CROSSCLASS].load() && O_g_cls >= 0) {
+        void* cur = rf<void*>(self, O_g_cls);
+        std::string s = u16_to_utf8(cur, 128);
+        if (s.find("scout") == std::string::npos && p_str_new)
+            wf<void*>(self, O_g_cls, p_str_new("assault,medic,support,scout,tanker"));
+    }
+}
+
+static void h_Gadget_FireBullet(void* self, Vec3 shootDir, const void* m) {
+    Vec3 dir = shootDir;
+    if (g_core_ready.load() && g_on[F_SILENTAIM].load()) {
+        void* pl = rf<void*>(self, O_g_pl);
+        void* me = local_player();
+        if (me && pl == me) {
+            Vec3 wp, dc, sd;
+            if (find_aim_target(wp, dc, self, &sd)) dir = sd;
+        }
+    }
+    if (o_Gadget_FireBullet) o_Gadget_FireBullet(self, dir, m);
+}
+
+static void h_PCB_UpdateCombat(void* self, const void* m) {
+    if (!o_PCB_UpdateCombat) return;
+    o_PCB_UpdateCombat(self, m);
+    if (!g_core_ready.load()) return;
+    void* pl = rf<void*>(self, O_pcb_pc);
+    void* me = local_player();
+    if (!me || pl != me) return;
+    if (g_on[F_NORECOIL].load()) {
+        if (O_pcb_kick >= 0) memset((char*)self + O_pcb_kick, 0, 12);
+        wf<float>(self, O_pcb_sway, 0.0f);
+        if (O_pcb_rs >= 0) memset((char*)self + O_pcb_rs, 0, 8);
+    }
+    if (g_on[F_NOSPREAD].load()) wf<float>(self, O_pcb_acc, 1.0f);
+}
+
+static int O_pcb_isrl = -1, O_pcb_invtype = -1;
+static bool h_PCB_CanShoot(void* self, const void* m) {
+    bool r = o_PCB_CanShoot ? o_PCB_CanShoot(self, m) : true;
+    if (!r && g_core_ready.load() && g_on[F_RAPIDFIRE].load()) {
+        void* pl = rf<void*>(self, O_pcb_pc);
+        void* me = local_player();
+        if (me && pl == me && rf<uint8_t>(self, O_pcb_isrl) == 0 && rf<int>(self, O_pcb_invtype) == 0) {
+            return true;
+        }
+    }
+    return r;
+}
+
+static void h_PCB_CmdShoot(void* self, uint8_t weaponType, Vec3 shootDir, const void* m) {
+    Vec3 dir = shootDir;
+    if (g_core_ready.load() && g_on[F_SILENTAIM].load()) {
+        void* pl = rf<void*>(self, O_pcb_pc);
+        void* me = local_player();
+        if (me && pl == me) {
+            Vec3 wp, dc;
+            if (find_aim_target(wp, dc, nullptr, nullptr)) {
+                dir = dc;
+            }
+        }
+    }
+    if (o_PCB_CmdShoot) o_PCB_CmdShoot(self, weaponType, dir, m);
+}
+
+static void h_PCB_SetGrenadeCount(void* self, int value, const void* m) {
+    void* pl = rf<void*>(self, O_pcb_pc);
+    void* me = local_player();
+    if (g_core_ready.load() && g_on[F_INFGRENADE].load() && me && pl == me) {
+        each_list(rf<void*>(self, O_pcb_inv), [&](void* item, int) {
+            if (valid_obj(item) && rf<int>(item, O_ii_type) == 2) wf<int>(item, O_ii_amt, 99);
+        });
+        return; // 不减少手雷数
+    }
+    if (o_PCB_SetGrenadeCount) o_PCB_SetGrenadeCount(self, value, m);
+}
+
+// Bullet.FixedUpdate 用来给本地子弹改伤害与射程（无距离衰减、无视距离）
+static void h_Bullet_FixedUpdate(void* self, const void* m) {
+    if (g_core_ready.load()) {
+        void* me = local_player();
+        void* bpl = rf<void*>(self, O_b_pl);
+        if (me && bpl == me) {
+            int curD = rf<int>(self, O_b_dmg);
+            if (g_on[F_ONEHIT].load()) wf<int>(self, O_b_dmg, 500);
+            else if (g_on[F_DMGMUL].load()) {
+                int v = curD * g_int[S_DMGMUL].load() / 100;
+                // 上限保护避免数值溢出；仅在未超过预期范围时乘一次（Update中W.damage已乘，这里不再重复乘以防指数膨胀）
+                (void)v;
+            }
+            if (g_on[F_NODIST].load()) {
+                wf<float>(self, O_b_rng, 999999.0f);
+                wf<float>(self, O_b_td, 0.0f);
+            }
+        }
+    }
+    if (o_Bullet_FixedUpdate) o_Bullet_FixedUpdate(self, m);
+}
+
+static void h_PV_CmdSyncWeaponAim(void* self, uint32_t vehID, int seatID, Vec3 aim, const void* m) {
+    Vec3 outAim = aim;
+    if (g_core_ready.load() && g_on[F_TURRETAIM].load()) {
+        void* me = local_player();
+        void* pv = me ? rf<void*>(me, O_pc_pv) : nullptr;
+        if (pv == self) {
+            Vec3 wp, dc;
+            if (find_aim_target(wp, dc, nullptr, nullptr)) outAim = wp;
+        }
+    }
+    if (o_PV_CmdSyncWeaponAim) o_PV_CmdSyncWeaponAim(self, vehID, seatID, outAim, m);
+}
+
+static bool h_PV_ServerSeatedIn(void* self, uint32_t vehID, int seatID, const void* m) {
+    if (g_core_ready.load() && g_on[F_ANYSEAT].load()) {
+        void* me = local_player();
+        void* pv = me ? rf<void*>(me, O_pc_pv) : nullptr;
+        if (pv == self) return true;
+    }
+    return o_PV_ServerSeatedIn ? o_PV_ServerSeatedIn(self, vehID, seatID, m) : true;
+}
+
+#if ENABLE_ZH
+// ---------------- 游戏整体汉化 ----------------
+#include "zh_dict.hpp"
+static std::unordered_map<std::string, std::string> g_zh_exact, g_zh_lower;
+static void init_zh_maps() {
+    if (!g_zh_exact.empty()) return;
+    for (size_t i = 0; i < sizeof(kZhExact)/sizeof(kZhExact[0]); i++) {
+        std::string k = kZhExact[i].first, v = kZhExact[i].second;
+        g_zh_exact[k] = v;
+        if (k.size() >= 2) {
+            std::string low = k;
+            for (auto& c : low) if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+            if (g_zh_lower.find(low) == g_zh_lower.end()) g_zh_lower[low] = v;
+        }
+    }
+}
+static inline bool is_cjk_lead(unsigned char c) { return c >= 0xE4 && c <= 0xE9; }
+static bool has_cjk(const std::string& s) {
+    for (size_t i = 0; i < s.size(); i++) if (is_cjk_lead((unsigned char)s[i])) return true;
+    return false;
+}
+static bool is_alpha_c(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+static std::string translate_single_line(const std::string& in) {
+    if (in.empty() || has_cjk(in)) return in;
+    auto it = g_zh_exact.find(in);
+    if (it != g_zh_exact.end()) return it->second;
+    size_t b = 0, e = in.size();
+    while (b < e && (in[b] == ' ' || in[b] == '\t')) b++;
+    while (e > b && (in[e-1] == ' ' || in[e-1] == '\t')) e--;
+    if (b >= e) return in;
+    std::string mid = in.substr(b, e - b);
+    auto it2 = g_zh_exact.find(mid);
+    if (it2 != g_zh_exact.end()) return in.substr(0, b) + it2->second + in.substr(e);
+    std::string low = mid;
+    for (auto& c : low) if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+    auto it3 = g_zh_lower.find(low);
+    if (it3 != g_zh_lower.end()) return in.substr(0, b) + it3->second + in.substr(e);
+
+    // 多词短语子串替换（避开 HTML 标签内部）
+    std::string out = mid;
+    bool changed = false;
+    for (auto& rule : kZhSub) {
+        std::string key = rule.first, val = rule.second;
+        if (key.empty()) continue;
+        size_t pos = 0;
+        while ((pos = out.find(key, pos)) != std::string::npos) {
+            // 不能在标签内部
+            size_t lt = out.rfind('<', pos);
+            size_t gt = out.rfind('>', pos);
+            if (lt != std::string::npos && (gt == std::string::npos || lt > gt)) { pos += key.size(); continue; }
+            // 前后字母边界（若 key 首尾是字母）
+            if (is_alpha_c(key.front()) && pos > 0 && is_alpha_c(out[pos - 1])) { pos += key.size(); continue; }
+            size_t endp = pos + key.size();
+            if (is_alpha_c(key.back()) && endp < out.size() && is_alpha_c(out[endp])) { pos += key.size(); continue; }
+            out.replace(pos, key.size(), val);
+            pos += val.size();
+            changed = true;
+        }
+    }
+    if (!changed) return in;
+    return in.substr(0, b) + out + in.substr(e);
+}
+
+static std::string translate_ui_text(const std::string& s) {
+    if (s.empty() || has_cjk(s)) return s;
+    init_zh_maps();
+    if (s.find('\n') != std::string::npos) {
+        std::string res, line;
+        for (size_t i = 0; i <= s.size(); i++) {
+            if (i == s.size() || s[i] == '\n') {
+                res += translate_single_line(line);
+                if (i < s.size()) res += '\n';
+                line.clear();
+            } else line.push_back(s[i]);
+        }
+        return res;
+    }
+    return translate_single_line(s);
+}
+
+static void* g_zh_font = nullptr;
+static uint32_t g_zh_font_h = 0;
+static bool g_zh_font_tried = false;
+
+static void* get_text_font(void* textObj) {
+    if (!M_text_getfont.ptr || !valid_obj(textObj)) return nullptr;
+    return ((void* (*)(void*, const void*))M_text_getfont.ptr)(textObj, M_text_getfont.mi);
+}
+static bool font_is_dynamic(void* font) {
+    if (!valid_obj(font) || !M_font_dyn.ptr) return false;
+    return ((bool (*)(void*, const void*))M_font_dyn.ptr)(font, M_font_dyn.mi);
+}
+static void* find_dynamic_font_fallback() {
+    // 用 Resources.GetBuiltinResource(Font, "LegacyRuntime.ttf") 拿 Unity 内置动态字体
+    if (M_res_getbuiltin.ptr && c_font && p_cls_type && p_type_obj && p_str_new) {
+        const void* ft = p_cls_type(c_font);
+        void* typeObj = ft ? p_type_obj(ft) : nullptr;
+        if (typeObj) {
+            const char* names[2] = { "LegacyRuntime.ttf", "Arial.ttf" };
+            for (int i = 0; i < 2; i++) {
+                void* fn = p_str_new(names[i]);
+                void* f = ((void* (*)(void*, void*, const void*))M_res_getbuiltin.ptr)(typeObj, fn, M_res_getbuiltin.mi);
+                if (valid_obj(f) && font_is_dynamic(f)) {
+                    logf("ZH font from builtin %s ptr=%p", names[i], f);
+                    return f;
+                }
+            }
+        }
+    }
+    // 退而求其次：从场景里找任意一个 dynamic == true 的 Text 的字体
+    void* arr = nullptr;
+    if (M_res_findall.ptr && c_text && p_cls_type && p_type_obj) {
+        const void* tt = p_cls_type(c_text);
+        void* typeObj = tt ? p_type_obj(tt) : nullptr;
+        if (typeObj) arr = ((void* (*)(void*, const void*))M_res_findall.ptr)(typeObj, M_res_findall.mi);
+    }
+    if (valid_obj(arr)) {
+        uint32_t len = *(uint32_t*)((char*)arr + 0x18);
+        void** items = (void**)((char*)arr + 0x20);
+        for (uint32_t i = 0; i < len && i < 5000; i++) {
+            void* f = get_text_font(items[i]);
+            if (font_is_dynamic(f)) { logf("ZH font fallback from scene Text ptr=%p", f); return f; }
+        }
+    }
+    return nullptr;
+}
+
+static void apply_zh_font(void* textObj) {
+    if (!valid_obj(textObj) || !M_text_setfont.ptr) return;
+    void* f = get_text_font(textObj);
+    if (font_is_dynamic(f)) return; // 已经是动态字体，保留原样式（走系统 CJK 回退）
+    if (!g_zh_font_tried) {
+        g_zh_font_tried = true;
+        g_zh_font = find_dynamic_font_fallback();
+        if (valid_obj(g_zh_font) && p_gchandle_new) g_zh_font_h = p_gchandle_new(g_zh_font, false);
+    }
+    void* fontToUse = (g_zh_font_h && p_gchandle_get) ? p_gchandle_get(g_zh_font_h) : g_zh_font;
+    if (valid_obj(fontToUse)) {
+        ((void (*)(void*, void*, const void*))M_text_setfont.ptr)(textObj, fontToUse, M_text_setfont.mi);
+    }
+}
+
+static void h_Text_set_text(void* self, void* textStr, const void* m) {
+    if (!g_core_ready.load() || !o_Text_set_text) {
+        if (o_Text_set_text) o_Text_set_text(self, textStr, m);
+        return;
+    }
+    std::string s = u16_to_utf8(textStr, 1024);
+    if (!s.empty() && !has_cjk(s)) {
+        std::string zh = translate_ui_text(s);
+        if (zh != s) {
+            apply_zh_font(self);
+            void* ns = p_str_new(zh.c_str());
+            o_Text_set_text(self, ns ? ns : textStr, m);
+            return;
+        }
+    }
+    o_Text_set_text(self, textStr, m);
+}
+
+static void scan_and_translate_texts() {
+    if (!M_res_findall.ptr || !c_text || !o_Text_set_text) return;
+    if (!g_zh_font_tried) { g_zh_font_tried = true; g_zh_font = find_dynamic_font_fallback(); if (valid_obj(g_zh_font) && p_gchandle_new) g_zh_font_h = p_gchandle_new(g_zh_font, false); }
+    const void* tt = p_cls_type(c_text);
+    void* typeObj = tt ? p_type_obj(tt) : nullptr;
+    if (!typeObj) return;
+    void* arr = ((void* (*)(void*, const void*))M_res_findall.ptr)(typeObj, M_res_findall.mi);
+    if (!valid_obj(arr)) return;
+    uint32_t len = *(uint32_t*)((char*)arr + 0x18);
+    if (len > 50000) return;
+    void** items = (void**)((char*)arr + 0x20);
+    int changed = 0;
+    for (uint32_t i = 0; i < len; i++) {
+        void* t = items[i];
+        if (!valid_obj(t)) continue;
+        if (!M_text_gettext.ptr) break;
+        void* cur = ((void* (*)(void*, const void*))M_text_gettext.ptr)(t, M_text_gettext.mi);
+        std::string s = u16_to_utf8(cur, 512);
+        if (s.size() < 2 || has_cjk(s)) continue;
+        std::string zh = translate_ui_text(s);
+        if (zh != s && !zh.empty()) {
+            apply_zh_font(t);
+            void* ns = p_str_new(zh.c_str());
+            if (ns) { o_Text_set_text(t, ns, M_text_gettext.mi); changed++; }
+        }
+    }
+    if (changed > 0 && g_tick_count.load() < 60) logf("ZH translated %d texts (total objs=%u)", changed, len);
+}
+#endif // ENABLE_ZH
+
+// ---------------- 初始化所有反射与 hook（在 Unity 主线程 EventSystem.Update 第一次调用时执行） ----------------
+static bool g_do_init_done = false;
+static int g_hook_ok = 0, g_hook_fail = 0;
+
+#define HOOKM(clsPtr, mname, margc, hookFn, origVar) do { \
+    MRef _mr = RM((clsPtr), (mname), (margc)); \
+    if (_mr.ptr) { \
+        int _r = DobbyHook(_mr.ptr, (void*)(hookFn), (void**)&(origVar)); \
+        if (_r == 0) g_hook_ok++; else { g_hook_fail++; logf("DobbyHook fail %s r=%d", mname, _r); } \
+    } else { g_hook_fail++; logf("Method resolve fail %s/%d", mname, margc); } \
+} while(0)
+
+static void do_main_init(void* anyPlayer) {
+    if (g_do_init_done) return;
+    g_do_init_done = true;
+    g_stage = 10;
+    logf("=== do_main_init start ===");
+
+    // 主线程上确保关键类静态构造器已执行（字典、单例字段分配好）
+    c_pc = find_class("", "PlayerControl");
+    c_pcbt = find_class("", "PlayerCombat");
+    c_w = find_class("", "Weapon");
+    c_gadget = find_class("", "Gadget");
+    c_npc = find_class("", "NpcControl");
+    c_veh = find_class("", "VehicleControl");
+    c_pv = find_class("", "PlayerVehicle");
+    c_bullet = find_class("", "Bullet");
+    c_cg = find_class("", "CharacterGraphics");
+    c_gm = find_class("", "GameManager");
+    c_mm = find_class("", "MapManager");
+    c_psu = find_class("", "PlayerServerUtility");
+    c_hud = find_class("", "PlayerHUD");
+    c_ii = find_class("", "InventoryItem");
+    c_pm = find_class("", "PlayersManager");
+    c_nm = find_class("", "NpcManager");
+    c_vm = find_class("", "VehiclesManager");
+
+    c_cam = find_class("UnityEngine", "Camera");
+    c_comp = find_class("UnityEngine", "Component");
+    c_tr = find_class("UnityEngine", "Transform");
+    c_rb = find_class("UnityEngine", "Rigidbody");
+    c_anim = find_class("UnityEngine", "Animator");
+    c_obj = find_class("UnityEngine", "Object");
+    c_text = find_class("UnityEngine.UI", "Text");
+    c_font = find_class("UnityEngine", "Font");
+    c_res = find_class("UnityEngine", "Resources");
+    c_ev = find_class("UnityEngine.EventSystems", "EventSystem");
+    g_str_class = find_class("System", "String");
+
+#ifndef TEST_HARNESS
+    void* importantClasses[] = {c_pm, c_nm, c_vm, c_gm, c_mm, c_pc, c_w};
+#else
+    void* importantClasses[] = {c_pm, c_nm, c_vm};
+#endif
+    for (void* cl : importantClasses) if (cl && p_rt_cinit) p_rt_cinit(cl);
+
+    // 字段偏移
+    O_pc_health = FO(c_pc, "health"); O_pc_hcCd = FO(c_pc, "healthRegenCooldown"); O_pc_dead = FO(c_pc, "dead");
+    O_pc_deploy = FO(c_pc, "safeToDeploy"); O_pc_respT = FO(c_pc, "respawnTimer"); O_pc_speed = FO(c_pc, "playerSpeed");
+    O_pc_gnd = FO(c_pc, "grounded"); O_pc_inX = FO(c_pc, "inputX"); O_pc_inY = FO(c_pc, "inputY");
+    O_pc_rigid = FO(c_pc, "myRigid"); O_pc_shake = FO(c_pc, "camShake"); O_pc_fov = FO(c_pc, "camFov");
+    O_pc_lcam = FO(c_pc, "localCamera"); O_pc_team = FO(c_pc, "team"); O_pc_pid = FO(c_pc, "_playerID");
+    O_pc_cpos = FO(c_pc, "choosenSpawnPos"); O_pc_voted = FO(c_pc, "voted"); O_pc_pcb = FO(c_pc, "playerCombat");
+    O_pc_pv = FO(c_pc, "playerVehicle"); O_pc_hud = FO(c_pc, "playerHUD"); O_pc_cg = FO(c_pc, "characterGraphics");
+    O_pc_bfired = FO(c_pc, "bulletsFired"); O_pc_gthrown = FO(c_pc, "grenadesThrown"); O_pc_rdone = FO(c_pc, "reloadsDone");
+    O_pc_krate = FO(c_pc, "killRate"); O_pc_drate = FO(c_pc, "damageRate"); O_pc_erate = FO(c_pc, "explosiveRate");
+    O_pc_nrate = FO(c_pc, "networkRate"); O_pc_pw = FO(c_pc, "pingWarn"); O_pc_tkw = FO(c_pc, "teamKillWarn"); O_pc_vkicked = FO(c_pc, "voteKicked"); O_gm_gray = FO(c_gm, "camGrayscale"); O_gm_blur = FO(c_gm, "blurDir");
+    O_pc_netT = FO(c_pc, "_netTransform");
+
+    O_pcb_pc = FO(c_pcbt, "playerControl"); O_pcb_kick = FO(c_pcbt, "weaponKick"); O_pcb_sway = FO(c_pcbt, "swayZ");
+    O_pcb_rs = FO(c_pcbt, "recoilSpring"); O_pcb_acc = FO(c_pcbt, "accuracy"); O_pcb_inv = FO(c_pcbt, "inventory");
+    O_pcb_isrl = FO(c_pcbt, "isReloading"); O_pcb_invtype = FO(c_pcbt, "currInventoryType");
+
+    O_w_dmg = FO(c_w, "damage"); O_w_rng = FO(c_w, "range"); O_w_spr = FO(c_w, "spread"); O_w_mag = FO(c_w, "magnification");
+    O_w_aimfov = FO(c_w, "aimFOV"); O_w_oh = FO(c_w, "overHeat"); O_w_ohb = FO(c_w, "overHeated");
+    O_w_isrl = FO(c_w, "isReloading"); O_w_cd = FO(c_w, "fireCoolDown"); O_w_magsz = FO(c_w, "MAG_SIZE");
+    O_w_clipsz = FO(c_w, "CLIP_SIZE"); O_w_ammo = FO(c_w, "ammo"); O_w_magcnt = FO(c_w, "mag");
+    O_w_pl = FO(c_w, "_player"); O_w_fp = FO(c_w, "firePoint"); O_w_cls = FO(c_w, "allowedClass");
+
+    O_g_dmg = FO(c_gadget, "damage"); O_g_rng = FO(c_gadget, "range"); O_g_mag = FO(c_gadget, "magnification");
+    O_g_aimfov = FO(c_gadget, "aimFOV"); O_g_isrl = FO(c_gadget, "isReloading"); O_g_cd = FO(c_gadget, "fireCoolDown");
+    O_g_ammo = FO(c_gadget, "ammo"); O_g_magcnt = FO(c_gadget, "mag"); O_g_pl = FO(c_gadget, "_player");
+    O_g_fp = FO(c_gadget, "firePoint"); O_g_cls = FO(c_gadget, "allowedClass");
+
+    O_ii_type = FO(c_ii, "type"); O_ii_w = FO(c_ii, "weapon"); O_ii_amt = FO(c_ii, "amount");
+    O_npc_hp = FO(c_npc, "health"); O_npc_dead = FO(c_npc, "dead"); O_npc_team = FO(c_npc, "team");
+    O_npc_cg = FO(c_npc, "characterGraphics"); O_npc_rigid = FO(c_npc, "myRigid");
+    O_veh_hp = FO(c_veh, "health"); O_veh_lap = FO(c_veh, "localAimPos");
+
+    O_pv_cv = FO(c_pv, "currentVehicle"); O_pv_cvid = FO(c_pv, "currentVehicleId"); O_pv_cvs = FO(c_pv, "currentVehicleSeat");
+    O_pv_pc = FO(c_pv, "playerControl"); O_pv_rep = FO(c_pv, "repairing"); O_pv_rst = FO(c_pv, "repairServerTimer");
+    O_pv_rrt = FO(c_pv, "repairRecivedTimer"); O_pv_sgv = FO(c_pv, "seatGraceVehicleId");
+    O_pv_sgs = FO(c_pv, "seatGraceSeat"); O_pv_sgt = FO(c_pv, "seatGraceTime");
+
+    O_b_dmg = FO(c_bullet, "damage"); O_b_rng = FO(c_bullet, "range"); O_b_td = FO(c_bullet, "traveledDist");
+    O_b_pl = FO(c_bullet, "_myPlayer");
+
+    O_cg_head = FO(c_cg, "headBone"); O_cg_chest = FO(c_cg, "chestBone"); O_cg_anim = FO(c_cg, "characterAnimator");
+    O_hud_supp = FO(c_hud, "suppressAmount"); O_hud_vig = FO(c_hud, "vignetteAmount");
+
+    // 日志确认关键字段偏移非 -1
+    logf("Offsets: health=%d speed=%d ammo=%d dmg=%d camFov=%d lcam=%d pid=%d pcb=%d pv=%d",
+         O_pc_health, O_pc_speed, O_w_ammo, O_w_dmg, O_pc_fov, O_pc_lcam, O_pc_pid, O_pc_pcb, O_pc_pv);
+
+    // 反射 List<InventoryItem> 类型（用于取 Add 方法）
+    void* invField = find_field_up(c_pcbt, "inventory");
+    if (invField) {
+        if (p_fld_type && p_cls_from_type) {
+            void* ty = p_fld_type(invField);
+            c_invlist = ty ? p_cls_from_type(ty) : nullptr;
+        }
+    }
+
+    // 方法引用解析
+    M_get_Local = RM(c_pc, "get_Local", 0);
+    M_pc_SetColliders = RM(c_pc, "SetPlayerColliders", 1);
+    M_comp_tr = RM(c_comp, "get_transform", 0);
+    M_comp_go = RM(c_comp, "get_gameObject", 0);
+    M_obj_name = RM(c_obj, "get_name", 0);
+    M_tr_getpos = RM(c_tr, "get_position", 0);
+    M_tr_setpos = RM(c_tr, "set_position", 1);
+    M_tr_fwd = RM(c_tr, "get_forward", 0);
+    M_tr_right = RM(c_tr, "get_right", 0);
+    M_rb_getvel = RM(c_rb, "get_velocity", 0);
+    M_rb_setvel = RM(c_rb, "set_velocity", 1);
+    M_rb_setgrav = RM(c_rb, "set_useGravity", 1);
+    M_cam_w2s = RM(c_cam, "WorldToScreenPoint", 1);
+    M_cam_main = RM(c_cam, "get_main", 0);
+    M_cam_setfov = RM(c_cam, "set_fieldOfView", 1);
+    M_cam_getfov = RM(c_cam, "get_fieldOfView", 0);
+    M_anim_bone = RM(c_anim, "GetBoneTransform", 1);
+    M_pcb_Grenade = RM(c_pcbt, "Grenade", 0);
+    M_pcb_Shoot = RM(c_pcbt, "Shoot", 0);
+    M_pcb_PickUp = RM(c_pcbt, "PickTheWeaponUp", 1);
+    M_pcb_SelInv = RM(c_pcbt, "SelectInventory", 1);
+    M_pcb_CreateW = RM(c_pcbt, "CreateWeaponItem", 2);
+    M_nb_netid = RM(c_pc, "get_netId", 0); // 沿父类 NetworkBehaviour 找到 get_netId
+    M_gm_getinst = RM(c_gm, "get_Instance", 0);
+    M_mm_getinst = RM(c_mm, "get_Instance", 0);
+    M_gm_SpawnVeh = RM(c_gm, "SpawnVehicle", 4);
+    M_mm_SpawnObj = RM(c_mm, "SpawnObject", 5);
+    M_mm_LoadMap = RM(c_mm, "LoadMapData", 0);
+    M_pc_CmdDmg = RM(c_pc, "CmdDamageEntities", 6);
+    M_pc_CmdChat = RM(c_pc, "CmdSendChat", 1);
+    M_pc_CmdTeam = RM(c_pc, "CmdSwitchTeam", 1);
+    M_pc_CmdClass = RM(c_pc, "CmdUpdateClass", 1);
+    M_pc_SetCSpawn = RM(c_pc, "SetChoosenSpawnPos", 2);
+    M_pv_GetInOut = RM(c_pv, "GetInOutVehicle", 0);
+    M_pv_CmdSyncTr = RM(c_pv, "CmdSyncTransform", 6);
+    M_pv_CmdVehShoot = RM(c_pv, "CmdVehicleShoot", 2);
+    M_veh_LocalShoot = RM(c_veh, "LocalShoot", 1);
+    M_veh_GetRb = RM(c_veh, "GetRigidbody", 0);
+    M_veh_Repair = RM(c_veh, "RepairVehicle", 1);
+    M_pm_GetById = RM(c_pm, "GetPlayerById", 1);
+    M_nm_GetById = RM(c_nm, "GetNpcById", 1);
+    M_res_findall = RM(c_res, "FindObjectsOfTypeAll", 1);
+    M_res_getbuiltin = RM(c_res, "GetBuiltinResource", 2);
+    M_font_dyn = RM(c_font, "get_dynamic", 0);
+    M_text_setfont = RM(c_text, "set_font", 1);
+    M_text_getfont = RM(c_text, "get_font", 0);
+    M_text_gettext = RM(c_text, "get_text", 0);
+    M_gu_vecstr = RM(find_class("", "GameUtility"), "GetVectorString", 2);
+
+    g_stage = 11;
+    // 安装游戏方法 hooks
+    HOOKM(c_pc, "Update", 0, h_PC_Update, o_PC_Update);
+    HOOKM(c_pc, "LateUpdate", 0, h_PC_LateUpdate, o_PC_LateUpdate);
+    HOOKM(c_pc, "FixedUpdate", 0, h_PC_FixedUpdate, o_PC_FixedUpdate);
+    HOOKM(c_pc, "Movement", 0, h_PC_Movement, o_PC_Movement);
+    HOOKM(c_pc, "IsGrounded", 0, h_PC_IsGrounded, o_PC_IsGrounded);
+    HOOKM(c_pc, "SafeToDeploy", 1, h_PC_SafeToDeploy, o_PC_SafeToDeploy);
+    HOOKM(c_pc, "UserCode_RpcRespawn__String__UInt32", 2, h_PC_RpcRespawn, o_PC_RpcRespawn);
+    HOOKM(c_gm, "UserCode_RpcVoteKick__UInt32__UInt32", 2, h_GM_VoteKick, o_GM_VoteKick);
+    HOOKM(c_psu, "ClientKillLogics", 9, h_CKL, o_CKL);
+    HOOKM(c_pc, "CmdDamageEntities", 6, h_CmdDamage, o_CmdDamage);
+    HOOKM(c_w, "Update", 0, h_W_Update, o_W_Update);
+    HOOKM(c_w, "WeaponReload", 0, h_W_Reload, o_W_Reload);
+    HOOKM(c_w, "CheckEmpty", 0, h_W_CheckEmpty, o_W_CheckEmpty);
+    HOOKM(c_w, "FireBullet", 1, h_W_FireBullet, o_W_FireBullet);
+    HOOKM(c_gadget, "Update", 0, h_Gadget_Update, o_Gadget_Update);
+    HOOKM(c_gadget, "FireBullet", 1, h_Gadget_FireBullet, o_Gadget_FireBullet);
+    HOOKM(c_pcbt, "UpdateCombat", 0, h_PCB_UpdateCombat, o_PCB_UpdateCombat);
+    HOOKM(c_pcbt, "CanShoot", 0, h_PCB_CanShoot, o_PCB_CanShoot);
+    HOOKM(c_pcbt, "CmdShoot", 2, h_PCB_CmdShoot, o_PCB_CmdShoot);
+    HOOKM(c_pcbt, "set_GrenadeCount", 1, h_PCB_SetGrenadeCount, o_PCB_SetGrenadeCount);
+    HOOKM(c_bullet, "FixedUpdate", 0, h_Bullet_FixedUpdate, o_Bullet_FixedUpdate);
+    HOOKM(c_pv, "CmdSyncWeaponAim", 3, h_PV_CmdSyncWeaponAim, o_PV_CmdSyncWeaponAim);
+    HOOKM(c_pv, "ServerSeatedIn", 2, h_PV_ServerSeatedIn, o_PV_ServerSeatedIn);
+
+#if ENABLE_ZH
+    init_zh_maps();
+    HOOKM(c_text, "set_text", 1, h_Text_set_text, o_Text_set_text);
+#endif
+
+#if ENABLE_ZH
+    // 首次扫描放在下一次 tick，避免本帧刚 hook 时扫描过重
+#endif
+
+    g_core_ready.store(true);
+    g_stage = 12;
+    logf("=== do_main_init done: hook_ok=%d hook_fail=%d ===", g_hook_ok, g_hook_fail);
+}
+
+// EventSystem.Update 中首次进入时做主初始化（Unity 主线程安全上下文）
+static void ensure_main_init() {
+    if (!g_do_init_done && g_il2cpp_inited.load()) {
+        // 确保在 Unity 主线程上（EventSystem.Update 本身就在主线程）
+        do_main_init(nullptr);
+    }
+}
+
+static void h_EventSystemUpdate(void* self, const void* m) {
+    if (!o_EventSystemUpdate) return;
+    // 先在主线程做首次初始化，再调原 Update（初始化完本帧后面逻辑即可用）
+    ensure_main_init();
+    if (!o_EventSystemUpdate) return;
+    o_EventSystemUpdate(self, m);
+    g_main_tid.store(syscall(SYS_gettid), std::memory_order_relaxed);
+    if (!g_core_ready.load()) return;
+    g_tick_count.fetch_add(1, std::memory_order_relaxed);
+
+    // 周期动作消费与定时任务
+    for (int guard = 0; guard < 32; guard++) {
+        int a = pop_action();
+        if (!a) break;
+        if (a >= 9001 && a <= 9004) {
+            int sub = a - 9000;
+            if (sub == 1) { g_last_scav_fire = now_ms(); scav_fire_once(); }
+            else if (sub == 2) { g_scav_target_idx.fetch_add(1); }
+            else if (sub == 3) { g_scav_scope.store((g_scav_scope.load() + 1) % 3); }
+            else if (sub == 4) { g_scav_auto.store(!g_scav_auto.load()); }
+            continue;
+        }
+        exec_button(a);
+    }
+
+    static long long lastEspBuild = 0, lastAok = 0, lastExp = 0, lastGren = 0, lastAutoFire = 0, lastZhScan = 0;
+    long long t = now_ms();
+    if (t - lastEspBuild >= 33) { lastEspBuild = t; build_esp_snapshot(); }
+
+    if (g_on[F_AUTOAOK].load()) {
+        int interval = g_int[S_AOK_INT].load() * 100;
+        if (interval < 2000) interval = 2000;
+        if (t - lastAok >= interval) { lastAok = t; do_mass_kill(false); }
+    }
+    if (g_on[F_EXPSPAM].load()) {
+        int interval = g_int[S_EXPINT].load();
+        if (interval < 120) interval = 120;
+        if (t - lastExp >= interval) { lastExp = t; send_visual_explosions(3, 28.0f); }
+    }
+    if (g_on[F_AUTOGRENADE].load()) {
+        int interval = g_int[S_GRENADEINT].load();
+        if (interval < 150) interval = 150;
+        void* me = local_player();
+        void* pcb = me ? rf<void*>(me, O_pc_pcb) : nullptr;
+        if (valid_obj(pcb) && M_pcb_Grenade.ptr && t - lastGren >= interval) {
+            lastGren = t;
+            ((void (*)(void*, const void*))M_pcb_Grenade.ptr)(pcb, M_pcb_Grenade.mi);
+        }
+    }
+    if (g_on[F_AUTOFIRE].load() && t - lastAutoFire >= 90) {
+        Vec3 wp, dc;
+        if (find_aim_target(wp, dc, nullptr, nullptr)) {
+            void* me = local_player();
+            void* pcb = me ? rf<void*>(me, O_pc_pcb) : nullptr;
+            if (valid_obj(pcb) && M_pcb_Shoot.ptr) {
+                lastAutoFire = t;
+                ((void (*)(void*, const void*))M_pcb_Shoot.ptr)(pcb, M_pcb_Shoot.mi);
+            }
+        }
+    }
+    if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 180) {
+        g_last_scav_fire = t; scav_fire_once();
+    }
+#if ENABLE_ZH
+    if (t - lastZhScan >= 1200) {
+        lastZhScan = t;
+        scan_and_translate_texts();
+    }
+#endif
+}
+
+// 清道夫版后 8 个战斗默认开启项里把自动群杀/爆炸刷屏也保持关闭（与其它版本一致），但技能连击效果全开
+// ---------------- JNI: uk.lgl.Menu / Preferences / GnsjBridge ----------------
+static jobjectArray make_str_array(JNIEnv* env, const std::vector<std::string>& v) {
+    jclass cls = env->FindClass("java/lang/String");
+    jobjectArray arr = env->NewObjectArray((jsize)v.size(), cls, nullptr);
+    for (size_t i = 0; i < v.size(); i++) {
+        jstring s = env->NewStringUTF(v[i].c_str());
+        env->SetObjectArrayElement(arr, (jsize)i, s);
+        env->DeleteLocalRef(s);
+    }
+    return arr;
+}
+
+extern "C" jobjectArray JNICALL j_GetFeatureList(JNIEnv* env, jobject) {
+    std::vector<std::string> out;
+    int lastCat = -1;
+    for (int i = 0; i < kMenuCount; i++) {
+        const MenuRow& r = kMenu[i];
+        if (r.id < 0) {
+            if (r.cat != lastCat) {
+                const char* cn = MENU_ZH ? kCatZH[r.cat] : kCatEN[r.cat];
+                out.push_back(std::string("Category_") + cn);
+                lastCat = r.cat;
+            }
+            continue;
+        }
+        const char* lbl = MENU_ZH ? r.zh : r.en;
+        char head[512];
+        std::string item;
+        if (r.type == CT_TOGGLE) {
+            snprintf(head, sizeof(head), "%d_Toggle_%s", r.id, lbl);
+            item = head;
+            if (r.defB) item += "_True";
+        } else if (r.type == CT_SEEK) {
+            snprintf(head, sizeof(head), "%d_SeekBar_%s_%d_%d", r.id, lbl, r.minV, r.maxV);
+            item = head;
+        } else if (r.type == CT_BUTTON) {
+            snprintf(head, sizeof(head), "%d_Button_%s", r.id, lbl);
+            item = head;
+        } else if (r.type == CT_SPINNER) {
+            snprintf(head, sizeof(head), "%d_Spinner_%s_%s", r.id, lbl, r.opts ? r.opts : "");
+            item = head;
+        } else if (r.type == CT_INPUT) {
+            snprintf(head, sizeof(head), "%d_InputText_%s", r.id, lbl);
+            item = head;
+        }
+        out.push_back(item);
+    }
+    return make_str_array(env, out);
+}
+
+extern "C" jstring JNICALL j_Icon(JNIEnv* env, jobject) {
+    return env->NewStringUTF("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+}
+extern "C" jstring JNICALL j_IconWebViewData(JNIEnv*, jobject) { return nullptr; }
+extern "C" void JNICALL j_Init(JNIEnv*, jobject, jobject, jobject, jobject) { logf("Menu.Init called"); }
+extern "C" jboolean JNICALL j_IsGameLibLoaded(JNIEnv*, jobject) { return g_core_ready.load() ? JNI_TRUE : JNI_FALSE; }
+extern "C" jobjectArray JNICALL j_MiscList(JNIEnv* env, jobject) {
+    std::vector<std::string> v;
+    return make_str_array(env, v);
+}
+extern "C" jobjectArray JNICALL j_SettingsList(JNIEnv* env, jobject) {
+    std::vector<std::string> v;
+    v.push_back(std::string("Category_") + (MENU_ZH ? "设置" : "Settings"));
+    return make_str_array(env, v);
+}
+
+extern "C" void JNICALL Java_uk_lgl_Preferences_Changes(
+        JNIEnv* env, jclass, jobject, jint id, jstring, jint ival, jlong, jboolean bval, jstring jstr) {
+    if (id >= 1000 && id < 2000) {
+        g_on[id].store(bval == JNI_TRUE);
+    } else if (id >= 2000 && id < 3000) {
+        g_int[id].store(ival);
+    } else if (id >= 3000 && id < 4000) {
+        push_action(id);
+    } else if (id >= 4000 && id < 5000) {
+        g_int[id].store(ival);
+    } else if (id >= 5000 && id < 6000) {
+        std::string s;
+        if (jstr) {
+            const char* c = env->GetStringUTFChars(jstr, nullptr);
+            if (c) { s = c; env->ReleaseStringUTFChars(jstr, c); }
+        }
+        set_gstr(id, s);
+    }
+}
+
+// ---------------- GnsjBridge JNI ----------------
+static std::string s_btn_title = MODE_SCAV ? (MENU_ZH ? "抹杀" : "SCAV KILL") : "ESP";
+static std::string s_target_label = "Target";
+static std::string s_mode_label = "Scope";
+static std::string s_auto_label = "Auto";
+static pthread_mutex_t g_label_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+static std::string compute_target_label() {
+    int scope = g_scav_scope.load();
+    if (g_mode == 2) {
+        if (scope == 0) {
+            std::string name = MENU_ZH ? "无其它玩家" : "No target";
+            pthread_mutex_lock(&g_esp_mtx);
+            size_t cnt = g_scav_target_names.size();
+            if (cnt > 0) {
+                int idx = g_scav_target_idx.load();
+                idx = ((idx % (int)cnt) + (int)cnt) % (int)cnt;
+                name = g_scav_target_names[idx].first;
+            }
+            pthread_mutex_unlock(&g_esp_mtx);
+            return std::string(MENU_ZH ? "目标: " : "Target: ") + name;
+        } else if (scope == 1) {
+            return MENU_ZH ? "范围: 全体敌人" : "Scope: All Enemies";
+        } else {
+            return MENU_ZH ? "范围: 全体玩家" : "Scope: All Players";
+        }
+    }
+    return "ESP";
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSetMode(JNIEnv*, jclass, jint m) {
+    g_mode = m;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnSize(JNIEnv*, jclass, jint w, jint h) {
+    if (w > 0 && h > 0) { g_scr_w.store(w); g_scr_h.store(h); }
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeFillEsp(JNIEnv* env, jclass, jfloatArray arr, jobjectArray labels) {
+    static thread_local float fbuf[8 + 80 * 84];
+    memset(fbuf, 0, sizeof(fbuf));
+    int n = 0, flags = 0;
+    float aimFov = 150.0f;
+    std::vector<std::string> lbls;
+    pthread_mutex_lock(&g_esp_mtx);
+    n = g_esp_snap.count;
+    if (n < 0) n = 0; if (n > 80) n = 80;
+    flags = g_esp_snap.flags;
+    aimFov = g_esp_snap.aimFovPx;
+    for (int i = 0; i < n; i++) {
+        const EspEnt& e = g_esp_snap.ents[i];
+        int b = 8 + i * 84;
+        fbuf[b + 0] = e.type; fbuf[b + 1] = e.hx; fbuf[b + 2] = e.hy; fbuf[b + 3] = e.fx; fbuf[b + 4] = e.fy;
+        fbuf[b + 5] = e.hpR; fbuf[b + 6] = e.dist; fbuf[b + 7] = e.dxx; fbuf[b + 8] = e.dxy;
+        fbuf[b + 9] = e.cx; fbuf[b + 10] = e.cy; fbuf[b + 11] = e.segN;
+        memcpy(&fbuf[b + 12], e.segs, sizeof(e.segs));
+        lbls.push_back(e.label);
+    }
+    pthread_mutex_unlock(&g_esp_mtx);
+
+    fbuf[0] = (float)n; fbuf[1] = (float)flags; fbuf[2] = aimFov;
+    int totalFloats = 8 + n * 84;
+    if (arr && env->GetArrayLength(arr) >= totalFloats) {
+        env->SetFloatArrayRegion(arr, 0, totalFloats, fbuf);
+    }
+    if (labels) {
+        for (int i = 0; i < n; i++) {
+            jstring js = env->NewStringUTF(lbls[i].c_str());
+            env->SetObjectArrayElement(labels, i, js);
+            env->DeleteLocalRef(js);
+        }
+    }
+    return n;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeScavAction(JNIEnv*, jclass, jint action) {
+    push_action(9000 + (int)action);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBtnTitle(JNIEnv* env, jclass) {
+    const char* t = MENU_ZH ? "抹杀" : "SCAV KILL";
+    return env->NewStringUTF(t);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetTargetLabel(JNIEnv* env, jclass) {
+    std::string s = compute_target_label();
+    return env->NewStringUTF(s.c_str());
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetModeLabel(JNIEnv* env, jclass) {
+    int sc = g_scav_scope.load();
+    const char* s;
+    if (MENU_ZH) s = (sc == 0) ? "范围:单体" : (sc == 1 ? "范围:敌全" : "范围:全人");
+    else s = (sc == 0) ? "Mode:1" : (sc == 1 ? "Mode:Foes" : "Mode:All");
+    return env->NewStringUTF(s);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetAutoLabel(JNIEnv* env, jclass) {
+    bool a = g_scav_auto.load();
+    const char* s;
+    if (MENU_ZH) s = a ? "连击:开" : "连击:关";
+    else s = a ? "Auto:ON" : "Auto:OFF";
+    return env->NewStringUTF(s);
+}
+
+// ---------------- 线程：等 il2cpp 后挂 EventSystem.Update 引导 hook ----------------
+static uintptr_t g_il2_phdr_base = 0;
+static int find_il2cpp_phdr(struct dl_phdr_info* info, size_t, void*) {
+    if (info->dlpi_name && strstr(info->dlpi_name, "libil2cpp.so")) {
+        g_il2_phdr_base = (uintptr_t)info->dlpi_addr;
+        return 1;
+    }
+    return 0;
+}
+
+static void* worker(void*) {
+    g_stage = 1;
+    logf("worker started (mode=%d menuZh=%d enableZh=%d)", MODE_SCAV, MENU_ZH, ENABLE_ZH);
+    while (!g_il2_phdr_base) {
+        dl_iterate_phdr(find_il2cpp_phdr, nullptr);
+        if (!g_il2_phdr_base) usleep(10000);
+    }
+    logf("libil2cpp mapped at %p", (void*)g_il2_phdr_base);
+    load_il2cpp_apis();
+
+    // 钩住 il2cpp_init 以得知 il2cpp 初始化何时完成（比直接调用 domain_get 安全得多）
+    void* initAddr = dlsym(RTLD_DEFAULT, "il2cpp_init");
+    if (!initAddr) {
+        void* h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_NOLOAD);
+        if (h) initAddr = dlsym(h, "il2cpp_init");
+    }
+    if (initAddr) {
+        int hr = DobbyHook(initAddr, (void*)h_il2cpp_init_wrap, (void**)&o_il2cpp_init);
+        logf("hook il2cpp_init at %p r=%d", initAddr, hr);
+        if (hr != 0) o_il2cpp_init = nullptr;
+    }
+
+    // 优先等 il2cpp_init 完成标志；最多等 8 秒兜底（防错过 il2cpp_init 导致迟迟不挂钩）
+    for (int i = 0; i < 80 && !g_il2cpp_inited.load(); i++) usleep(100000);
+    if (!g_il2cpp_inited.load()) {
+        logf("WARN il2cpp_init hook fallback timer reached (8s), continue by elapsed time");
+        g_il2cpp_inited.store(true);
+    }
+    usleep(1000000); // 再留 1 秒让核心类就绪
+
+    // 读元数据找 EventSystem.Update（纯元数据查询，安全）
+    g_stage = 2;
+    void* evCls = find_class("UnityEngine.EventSystems", "EventSystem");
+    MRef evUp = RM(evCls, "Update", 0);
+    if (!evUp.ptr) evUp = RM(evCls, "Update", 0);
+    logf("EventSystem.Update ptr=%p mi=%p", evUp.ptr, evUp.mi);
+    if (evUp.ptr) {
+        int r = DobbyHook(evUp.ptr, (void*)h_EventSystemUpdate, (void**)&o_EventSystemUpdate);
+        logf("DobbyHook EventSystem.Update r=%d", r);
+    } else {
+        logf("FATAL: EventSystem.Update not resolved");
+    }
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+
+    // 读取进程包名用于日志路径
+    char cmdline[128] = {0};
+    int fd = open("/proc/self/cmdline", O_RDONLY);
+    if (fd >= 0) { ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1); close(fd); if (n > 0) cmdline[n] = 0; }
+    char* colon = strchr(cmdline, ':'); if (colon) *colon = 0;
+    init_log_path(cmdline);
+    install_sig_handlers();
+
+    // 默认值初始化（严格与菜单表一致）
+    memset(g_on, 0, sizeof(g_on));
+    memset(g_int, 0, sizeof(g_int));
+    memset(g_str, 0, sizeof(g_str));
+    for (int i = 0; i < kMenuCount; i++) {
+        const MenuRow& r = kMenu[i];
+        if (r.id < 0) continue;
+        if (r.type == CT_TOGGLE) g_on[r.id].store(r.defB != 0);
+        else if (r.type == CT_SEEK) g_int[r.id].store(r.minV);
+        else if (r.type == CT_SPINNER) g_int[r.id].store(0);
+        else if (r.type == CT_INPUT) set_gstr(r.id, r.defStr ? r.defStr : "");
+    }
+
+    jclass menu = env->FindClass("uk/lgl/Menu");
+    if (menu) {
+        static const JNINativeMethod mm[] = {
+            {"GetFeatureList", "()[Ljava/lang/String;", (void*)j_GetFeatureList},
+            {"Icon", "()Ljava/lang/String;", (void*)j_Icon},
+            {"IconWebViewData", "()Ljava/lang/String;", (void*)j_IconWebViewData},
+            {"Init", "(Landroid/content/Context;Landroid/widget/TextView;Landroid/widget/TextView;)V", (void*)j_Init},
+            {"IsGameLibLoaded", "()Z", (void*)j_IsGameLibLoaded},
+            {"MiscList", "()[Ljava/lang/String;", (void*)j_MiscList},
+            {"SettingsList", "()[Ljava/lang/String;", (void*)j_SettingsList},
+        };
+        env->RegisterNatives(menu, mm, 7);
+        env->DeleteLocalRef(menu);
+    } else {
+        logf("WARN uk/lgl/Menu not found (expected in scav mode)");
+        env->ExceptionClear();
+    }
+
+    jclass pref = env->FindClass("uk/lgl/Preferences");
+    if (pref) {
+        static const JNINativeMethod pm[] = {
+            {"Changes", "(Landroid/content/Context;ILjava/lang/String;IJZLjava/lang/String;)V", (void*)Java_uk_lgl_Preferences_Changes},
+        };
+        env->RegisterNatives(pref, pm, 1);
+        env->DeleteLocalRef(pref);
+    } else {
+        env->ExceptionClear();
+    }
+
+    pthread_t th;
+    pthread_create(&th, nullptr, worker, nullptr);
+    pthread_detach(th);
+    logf("JNI_OnLoad done");
+    return JNI_VERSION_1_6;
+}
