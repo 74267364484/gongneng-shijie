@@ -86,7 +86,9 @@ results = []
 def patch_preferences_smali():
     # 让菜单壳的 loadPrefBool / loadPrefInt / loadPrefString 强制读取 SharedPreferences 用户存档（修复不记忆选择）
     pp = os.path.join(BUILD, 'smali_classes15/uk/lgl/Preferences.smali')
-    txt = open(pp, encoding='utf-8').read()
+    # 每次从干净原件 SRC_BASE 读取再写入 BUILD，保证多版本共用 build_tree 时幂等
+    src_pp = os.path.join(SRC_BASE, 'smali_classes15/uk/lgl/Preferences.smali')
+    txt = open(src_pp, encoding='utf-8').read()
     out = []
     n_sub = 0
     for ln in txt.splitlines(True):
