@@ -38,7 +38,7 @@
     .line 19
     sput-object v0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
 
-    .line 41
+    .line 42
     const/4 v0, -0x1
 
     sput v0, Lcom/gnsj/GnsjBridge;->sBeautySupported:I
@@ -263,7 +263,18 @@
     return-object v0
 .end method
 
-.method static synthetic access$2600([F[Ljava/lang/String;)I
+.method static synthetic access$2600()Ljava/lang/String;
+    .locals 1
+
+    .line 16
+    invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetBeautyLabel()Ljava/lang/String;
+
+    move-result-object v0
+
+    return-object v0
+.end method
+
+.method static synthetic access$2700([F[Ljava/lang/String;)I
     .locals 0
 
     .line 16
@@ -274,7 +285,7 @@
     return p0
 .end method
 
-.method static synthetic access$2700()I
+.method static synthetic access$2800()I
     .locals 1
 
     .line 16
@@ -353,7 +364,7 @@
 .method private static isBeautySupported()Z
     .locals 3
 
-    .line 43
+    .line 44
     sget v0, Lcom/gnsj/GnsjBridge;->sBeautySupported:I
 
     const/4 v1, -0x1
@@ -362,10 +373,10 @@
 
     if-ne v0, v1, :cond_0
 
-    .line 44
+    .line 45
     nop
 
-    .line 45
+    .line 46
     :try_start_0
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeBeautySupported()Z
 
@@ -380,11 +391,11 @@
 
     move v0, v2
 
-    .line 46
+    .line 47
     :goto_0
     sput v0, Lcom/gnsj/GnsjBridge;->sBeautySupported:I
 
-    .line 48
+    .line 49
     :cond_0
     sget v0, Lcom/gnsj/GnsjBridge;->sBeautySupported:I
 
@@ -414,6 +425,9 @@
 .end method
 
 .method private static native nativeGetBeautyGfxOn()Z
+.end method
+
+.method private static native nativeGetBeautyLabel()Ljava/lang/String;
 .end method
 
 .method private static native nativeGetBlastLabel()Ljava/lang/String;
@@ -485,7 +499,7 @@
 .method private static persistDevCfg(Landroid/content/Context;)V
     .locals 2
 
-    .line 62
+    .line 63
     :try_start_0
     const-string v0, "gnsj_scav_devid"
 
@@ -501,7 +515,7 @@
 
     const-string v0, "mode"
 
-    .line 63
+    .line 64
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetDevIdMode()I
 
     move-result v1
@@ -512,7 +526,7 @@
 
     const-string v0, "custom"
 
-    .line 64
+    .line 65
     invoke-static {}, Lcom/gnsj/GnsjBridge;->nativeGetCustomDevId()Ljava/lang/String;
 
     move-result-object v1
@@ -521,34 +535,34 @@
 
     move-result-object p0
 
-    .line 65
+    .line 66
     invoke-interface {p0}, Landroid/content/SharedPreferences$Editor;->apply()V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
     goto :goto_0
 
-    .line 66
+    .line 67
     :catchall_0
     move-exception p0
 
     :goto_0
     nop
 
-    .line 67
+    .line 68
     return-void
 .end method
 
 .method public static start(Landroid/app/Activity;I)V
     .locals 6
 
-    .line 70
+    .line 71
     sput p1, Lcom/gnsj/GnsjBridge;->sMode:I
 
-    .line 71
+    .line 72
     sput-object p0, Lcom/gnsj/GnsjBridge;->sActivity:Landroid/app/Activity;
 
-    .line 73
+    .line 74
     :try_start_0
     const-string v0, "LITEAPKS.COM"
 
@@ -556,28 +570,28 @@
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
 
-    .line 76
+    .line 77
     goto :goto_0
 
-    .line 74
+    .line 75
     :catchall_0
     move-exception v0
 
-    .line 75
+    .line 76
     invoke-virtual {v0}, Ljava/lang/Throwable;->printStackTrace()V
 
-    .line 77
+    .line 78
     :goto_0
     invoke-static {p1}, Lcom/gnsj/GnsjBridge;->nativeSetMode(I)V
 
-    .line 78
+    .line 79
     const/4 v0, 0x2
 
     const/4 v1, 0x0
 
     if-ne p1, v0, :cond_0
 
-    .line 80
+    .line 81
     :try_start_1
     const-string v2, "gnsj_scav_devid"
 
@@ -585,7 +599,7 @@
 
     move-result-object v2
 
-    .line 81
+    .line 82
     const-string v3, "mode"
 
     invoke-interface {v2, v3, v1}, Landroid/content/SharedPreferences;->getInt(Ljava/lang/String;I)I
@@ -606,18 +620,18 @@
 
     goto :goto_1
 
-    .line 82
+    .line 83
     :catchall_1
     move-exception v2
 
     :goto_1
     nop
 
-    .line 84
+    .line 85
     :cond_0
     if-ne p1, v0, :cond_2
 
-    .line 86
+    .line 87
     :try_start_2
     invoke-static {}, Lcom/gnsj/GnsjBridge;->isBeautySupported()Z
 
@@ -625,14 +639,14 @@
 
     if-eqz p1, :cond_1
 
-    .line 87
+    .line 88
     const-string p1, "gnsj_beauty_gfx"
 
     invoke-virtual {p0, p1, v1}, Landroid/app/Activity;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
 
     move-result-object p1
 
-    .line 88
+    .line 89
     const-string v0, "on"
 
     const/4 v2, 0x1
@@ -645,7 +659,7 @@
     :try_end_2
     .catchall {:try_start_2 .. :try_end_2} :catchall_3
 
-    .line 91
+    .line 92
     :cond_1
     :try_start_3
     const-string p1, "gnsj_scav_modes"
@@ -654,7 +668,7 @@
 
     move-result-object p1
 
-    .line 92
+    .line 93
     const-string v0, "blast_mode"
 
     invoke-interface {p1, v0, v1}, Landroid/content/SharedPreferences;->getInt(Ljava/lang/String;I)I
@@ -667,21 +681,21 @@
 
     goto :goto_2
 
-    .line 93
+    .line 94
     :catchall_2
     move-exception p1
 
     :goto_2
     goto :goto_3
 
-    .line 94
+    .line 95
     :catchall_3
     move-exception p1
 
     :goto_3
     nop
 
-    .line 97
+    .line 98
     :cond_2
     new-instance p1, Landroid/os/Handler;
 
@@ -691,13 +705,13 @@
 
     invoke-direct {p1, v0}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
 
-    .line 98
+    .line 99
     new-instance v0, Lcom/gnsj/GnsjBridge$1;
 
     invoke-direct {v0, p0, p1}, Lcom/gnsj/GnsjBridge$1;-><init>(Landroid/app/Activity;Landroid/os/Handler;)V
 
     invoke-virtual {p1, v0}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
 
-    .line 126
+    .line 127
     return-void
 .end method

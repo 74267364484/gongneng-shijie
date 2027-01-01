@@ -32,6 +32,9 @@
 #ifndef BEAUTY_GFX
 #define BEAUTY_GFX 0
 #endif
+#ifndef HQ_RC1
+#define HQ_RC1 0
+#endif
 
 #ifndef MODE_SCAV
 #define MODE_SCAV 0
@@ -2266,9 +2269,15 @@ static void apply_beauty_gfx_state_main(bool force) {
         return;
     }
 
+#if HQ_RC1
+    if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(16, M_qs_set_aniso.mi);
+    if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(150.0f, M_qs_set_sdist.mi);
+    if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(2, M_qs_set_sres.mi);
+#else
     if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(2, M_qs_set_aniso.mi);
     if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(95.0f, M_qs_set_sdist.mi);
     if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(2, M_qs_set_sres.mi);
+#endif
 
     if (!M_res_findall.ptr || !c_lgt_class_for_find || !p_cls_type || !p_type_obj || !M_lgt_get_type.ptr) return;
     void* ty = (void*)p_cls_type(c_lgt_class_for_find);
@@ -3807,6 +3816,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeOnlineRefresh(J
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeBeautySupported(JNIEnv*, jclass) {
     return BEAUTY_GFX ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBeautyLabel(JNIEnv* env, jclass) {
+#if HQ_RC1
+    return env->NewStringUTF(MENU_ZH ? "写实光影: 开/关" : "4K GFX: ON/OFF");
+#else
+    return env->NewStringUTF(MENU_ZH ? "光影美化: 开/关" : "Beauty GFX");
+#endif
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeGetBeautyGfxOn(JNIEnv*, jclass) {
     return g_beauty_gfx_on.load() ? JNI_TRUE : JNI_FALSE;

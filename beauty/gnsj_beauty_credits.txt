@@ -43,3 +43,11 @@
 
 5. 程序化生成内容（本项目原创）:
    - 军服布料织纹法线、从图集亮度生成的切线凹凸法线、坦克迷彩重配色图案等。
+
+6. 1.0.7.rc1 追加 CC0 4K/8K 写实素材：
+   - ambientCG (CC0-1.0): Metal025, Metal032, MetalPlates001, Metal016, Fabric013, Fabric021, Fabric030,
+     Wood066, Wood028, Planks015, Concrete012, Concrete034, Bricks087, Ground007, Ground037, Rock030,
+     Gravel012, Bark007, Rust006, RoofingTiles013D 等 4K-JPG 全套 Color/NormalGL/Roughness/Metalness/AO/Displacement
+   - Poly Haven (CC0-1.0): bolt_action_rifle_7_62 4K Diffuse/NormalGL/ARM；kloofendal_48d_partly_cloudy_puresky 4K HDRI
+   - mint.gg (CC0-1.0): World War II Soldier / Soldier in Gas Mask (2K diffuse/normal/orm, 14.6k/16.1k 顶点仿真士兵模型)
+   - 程序化: 仿真士兵按身体 6 部位挂接 Mixamo 22 骨骼、4K PBR 织物/装甲细节叠加、战术 HUD 配色

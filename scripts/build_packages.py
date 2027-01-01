@@ -16,6 +16,7 @@ ALL_VARIANTS = [
     ('scav_en',  'com.gnsj.scav',   '功能世界-纯抹杀',     '0.7.6', 'scav_en',  2),
     ('scav_zh',  'com.gnsj.scavzh', '功能世界-纯抹杀汉化', '0.7.6', 'scav_zh',  2),
     ('scav_beauty', 'com.gnsj.scavskin', '清道夫美化版', '0.7.6', 'scav_beauty', 2),
+    ('scav_hq_rc1', 'com.gnsj.scavskinrc1', '功能世界·写实RC1', '0.7.6', 'scav_hq_rc1', 2),
 ]
 # 支持命令行只构建指定 key，如: python3 build_packages.py menu_zh scav_zh
 ONLY = sys.argv[1:]
@@ -23,6 +24,7 @@ VARIANTS = [v for v in ALL_VARIANTS if not ONLY or v[0] in ONLY]
 assert VARIANTS, f'No variants selected from {ONLY}'
 VERSION_CODE = 107
 APP_VER = '1.0.7'
+APP_VER_RC1 = '1.0.7.rc1'
 
 KS = ROOT + '/keystore/gn.keystore'
 BT = ROOT + '/toolchain/android-15'
@@ -73,7 +75,8 @@ def patch_manifest(pkg, label, vname):
         return 'android:authorities="' + m.group(1).replace('com.MA.Polyfield', pkg) + '"'
     s = re.sub(r'android:authorities="([^"]*)"', repl_auth, s)
     # manifest versionCode / versionName 同步更新
-    s = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{VERSION_CODE}"', s)
+    vc = 1071 if label == '功能世界·写实RC1' else VERSION_CODE
+    s = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{vc}"', s)
     s = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{vname}"', s)
     return s
 
@@ -232,7 +235,14 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
         if os.path.exists(s_ic_clean) and os.path.exists(b_ic):
             copy_fresh(s_ic_clean, b_ic)
     b_credits = BUILD + '/assets/gnsj_beauty_credits.txt'
-    if key == 'scav_beauty':
+    if key == 'scav_hq_rc1':
+        copy_fresh(ROOT + '/gnsj/beauty_dist/data_hq_rc1.unity3d', b_bundle_dst)
+        write_fresh(b_credits, open(ROOT + '/gnsj/beauty_dist/gnsj_beauty_credits.txt', encoding='utf-8').read())
+        icon_root = ROOT + '/gnsj/beauty_dist/icons_rc1'
+        for ic_rel in _glob.glob('mipmap-*/app_icon*.png', root_dir=icon_root):
+            copy_fresh(os.path.join(icon_root, ic_rel), os.path.join(BUILD, 'res', ic_rel))
+        print('HQ RC1 package: 4K PBR bundle, tactical icons, credits placed', flush=True)
+    elif key == 'scav_beauty':
         copy_fresh(ROOT + '/gnsj/beauty_dist/data.unity3d', b_bundle_dst)
         write_fresh(b_credits, open(ROOT + '/gnsj/beauty_dist/gnsj_beauty_credits.txt', encoding='utf-8').read())
         icon_root = ROOT + '/gnsj/beauty_dist/icons'
@@ -241,7 +251,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
         print('Beauty package: patched data.unity3d, custom icons, credits placed', flush=True)
     else:
         if os.path.exists(b_credits): os.remove(b_credits)
-    yml = re.sub(r'versionCode:\s*\d+', f'versionCode: {VERSION_CODE}', yml0)
+    yml = re.sub(r'versionCode:\s*\d+', f'versionCode: {1071 if key == "scav_hq_rc1" else VERSION_CODE}', yml0)
     yml = re.sub(r'versionName:\s*\S+', f"versionName: '{vname}'", yml)
     write_fresh(BUILD + '/apktool.yml', yml)
 
@@ -251,7 +261,7 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
 
     raw = f'{OUT}/{key}-raw.apk'
     aligned = f'{OUT}/{key}-aligned.apk'
-    signed = f'{OUT}/gongneng-{key}-{APP_VER}.apk'
+    signed = f'{OUT}/gongneng-{key}-{APP_VER_RC1 if key == "scav_hq_rc1" else APP_VER}.apk'
     for f in (raw, aligned, signed):
         if os.path.exists(f): os.remove(f)
 
@@ -282,11 +292,17 @@ for key, pkg, label, vname, soname, mode in VARIANTS:
     assert b'nativeOnlineRefresh' in c15, f'{key} missing nativeOnlineRefresh java method'
     assert b'nativeFillRoster' in c15 and b'nativeSelectScavTarget' in c15, f'{key} missing roster java native methods'
     assert b'nativeToggleBlastMode' in c15 and b'nativeSetBlastMode' in c15 and b'nativeGetBlastLabel' in c15, f'{key} missing v1.0.7 dual-mode java native methods'
-    assert str(a.version_name) == '0.7.6' and int(a.version_code) == VERSION_CODE, f'bad version {a.version_name} {a.version_code}'
+    assert str(a.version_name) == '0.7.6' and int(a.version_code) == (1071 if key == 'scav_hq_rc1' else VERSION_CODE), f'bad version {a.version_name} {a.version_code}'
     du_info = z.getinfo('assets/bin/Data/data.unity3d')
     assert du_info.compress_type == 0, f'{key} data.unity3d must be STORED (compress_type==0), got {du_info.compress_type}'
     du_sha = _hl.sha256(z.read('assets/bin/Data/data.unity3d')).hexdigest()
-    if key == 'scav_beauty':
+    if key == 'scav_hq_rc1':
+        want_sha = _hl.sha256(open(ROOT + '/gnsj/beauty_dist/data_hq_rc1.unity3d','rb').read()).hexdigest()
+        assert du_sha == want_sha, f'hq rc1 bundle sha mismatch {du_sha} != {want_sha}'
+        xt_now = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
+        xt_now = subprocess.check_output([BT + '/aapt2', 'dump', 'xmltree', '--file', 'AndroidManifest.xml', signed], text=True)
+        assert b'nativeGetBeautyLabel' in c15 and pkg == 'com.gnsj.scavskinrc1' and '功能世界·写实RC1' in xt_now
+    elif key == 'scav_beauty':
         want_sha = _hl.sha256(open(ROOT + '/gnsj/beauty_dist/data.unity3d','rb').read()).hexdigest()
         assert du_sha == want_sha, f'beauty APK bundle sha mismatch {du_sha} != {want_sha}'
         assert b'nativeToggleBeautyGfx' in c15 and b'nativeBeautySupported' in c15, f'beauty classes15 missing beauty gfx methods'

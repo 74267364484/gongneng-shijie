@@ -5,6 +5,17 @@
 - 包名 `com.gnsj.scavskin`，label `清道夫美化版`，所有 Provider authorities 前缀 `com.gnsj.scavskin.*`；`versionName="0.7.6"`、`versionCode=106`，证书与 `com.gnsj.scavzh` 相同但数据目录完全独立，可并排安装。
 - native 编译参数：`MODE_SCAV=1 MENU_ZH=1 ENABLE_ZH=1 BEAUTY_GFX=1`（普通包 `BEAUTY_GFX=0`，代码在 `#if BEAUTY_GFX` 内完全隔离）。
 
+## v1.0.7.rc1 更新（2027-01-01）：4K PBR 写实 + 仿真士兵建模（独立共存包）
+
+新增独立包名 `com.gnsj.scavskinrc1`（桌面名「功能世界·写实RC1」，`versionName="0.7.6"`、`versionCode=1071`、同签名、与普通清道夫 1.0.7 和 `com.gnsj.scavskin` 美化版三包共存）。清道夫 1.0.7 双模式 + 疑似锁血自动/手动推加炸、HP/ID 表全部保留。
+
+- **4K/8K CC0 照片扫描 PBR**：168 张贴图升级（军服/坦克/建筑/主力枪械/地形 4096 或 2048、3 张天空 4096×2048 4K HDRI+ACES），143 个材质调校 `_Metallic`/`_Glossiness`/`_BumpScale`，后处理颗粒 0.25→0.38，光影开关拉满 16x 各向异性过滤与 150m 阴影距离。
+- **仿真士兵替换方块小人**：CC0 二战仿真士兵高模（德军迷彩钢盔 14,591 顶点 / 美军防毒面具风衣 16,095 顶点，2K PBR 颜色/法线/ORM），按身体 6 部位（Head/Spine2/LeftArm/RightArm/LeftUpLeg/RightUpLeg）切分，用 `inv(骨骼世界矩阵)` 精确挂到原版 22 根 Mixamo 骨骼下（共 3 套骨架 × 6 部位 = 18 个视觉子物体）；12 个原方块小人 `SkinnedMeshRenderer` 仅 `m_Enabled=false`，保留全部骨骼/动画/碰撞体。零蒙皮数据修改、动画 100% 联动、零崩溃风险。
+- **战术 HUD**：大厅缩略图、UI 按钮、菜单、悬浮面板与 HP/ID 表改深炭黑+银灰+琥珀/红点缀；图标换钢灰琥珀战术风；`HQ_RC1` 宏让光影按钮文案显示「写实光影: 开/关」。
+- **零结构改动**：Collider/Rigidbody/MonoBehaviour/SkinnedMeshRenderer/Animator/AnimationClip 数量与 1.0.6 逐项一致；367 张真实贴图全新重载 0 解码失败（5 张 0×0 动态字体占位跳过）；18 个士兵部位跨文件 PPtr（`level1` externals[2]=`sharedassets1.assets`）0 错误。
+- **体积**：`data_hq_rc1.unity3d` 306.72 MB，APK 约 473 MB（STORED）。管线：`beauty/patch_hq_rc1.py`（输入 1.0.6 成品，输出 `beauty_dist/data_hq_rc1.unity3d`），资产合成 `beauty/hq_assets.py`，对比样张 `beauty/hq_preview.py`。
+- **测试**： qemu-aarch64 + 真 `libil2cpp.so` 六配置全过 0 失败（写实 RC1 115/115、清道夫美化 115/115、清道夫汉化 113/113、清道夫英文 105/105、菜单汉化 119/119、菜单英文 111/111）；0 新增玩法 hook。
+
 ## v1.0.7 更新（2027-01-01）：清道夫双模式 + 疑似锁血自动/手动「推加炸」（废除旧强压）
 
 本次只更新三个清道夫包：`scav_zh`（`com.gnsj.scavzh` 清道夫汉化）、`scav_en`（`com.gnsj.scav` 英文按钮）、`scav_beauty`（`com.gnsj.scavskin` 美化共存版，保留全部 CC0 美术资源与光影按钮）。菜单汉化继续沿用 v1.0.5。

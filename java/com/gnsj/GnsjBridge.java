@@ -36,6 +36,7 @@ public class GnsjBridge {
     private static native void nativeClearScavTarget();
     private static native boolean nativeBeautySupported();
     private static native boolean nativeGetBeautyGfxOn();
+    private static native String nativeGetBeautyLabel();
     private static native void nativeToggleBeautyGfx();
     private static native void nativeSetBeautyGfxInitial(boolean on);
     private static volatile int sBeautySupported = -1;
@@ -603,38 +604,38 @@ public class GnsjBridge {
                     updateRects();
                     // 大红色技能按钮
                     String title = nativeGetBtnTitle();
-                    drawButton(c, rTitle, 0xE6C62828, 0xFFFF8A80, title == null ? "KILL" : title, 20f);
+                    drawButton(c, rTitle, 0xE6A81E26, 0xFFE05258, title == null ? "KILL" : title, 20f);
                     String tl = nativeGetTargetLabel();
-                    drawButton(c, rTarget, 0xD91E2630, 0xFFFFA726, tl == null ? "" : tl, 11f);
+                    drawButton(c, rTarget, 0xD9101418, 0xFFFFB74D, tl == null ? "" : tl, 11f);
                     String ml = nativeGetModeLabel();
-                    drawButton(c, rMode, 0xD91E2630, 0xFF90A4AE, ml == null ? "" : ml, 10.5f);
+                    drawButton(c, rMode, 0xD9101418, 0xFF90A4AE, ml == null ? "" : ml, 10.5f);
                     String al = nativeGetAutoLabel();
-                    drawButton(c, rAuto, 0xD91E2630, 0xFF80CBC4, al == null ? "" : al, 10.5f);
+                    drawButton(c, rAuto, 0xD9101418, 0xFF78909C, al == null ? "" : al, 10.5f);
                     int bm = 0;
                     try { bm = nativeGetBlastMode(); } catch (Throwable ignored) {}
                     String bml = nativeGetBlastLabel();
-                    drawButton(c, rBlastMode, bm == 1 ? 0xE65D2414 : 0xD9153038, bm == 1 ? 0xFFFF8A65 : 0xFF4DD0E1,
+                    drawButton(c, rBlastMode, bm == 1 ? 0xE6581E1A : 0xD9101418, bm == 1 ? 0xFFFF7043 : 0xFF90A4AE,
                             bml == null ? "" : bml, 10.5f);
                     boolean mbOn = false;
                     try { mbOn = nativeIsManualBoomOn(); } catch (Throwable ignored) {}
                     String bnl = nativeGetBoomNowLabel();
-                    drawButton(c, rBoomNow, mbOn ? 0xE6B33900 : 0xE68A3B12, mbOn ? 0xFFFFE082 : 0xFFFFB74D,
+                    drawButton(c, rBoomNow, mbOn ? 0xE6A83C00 : 0xD9512A0C, mbOn ? 0xFFFFD54F : 0xFFFFA726,
                             bnl == null ? "BOOM" : bnl, 10.5f);
                     String rl = nativeGetDevRndLabel();
-                    drawButton(c, rDevRnd, 0xD91E2630, 0xFF64B5F6, rl == null ? "" : rl, 10f);
+                    drawButton(c, rDevRnd, 0xD9101418, 0xFF78909C, rl == null ? "" : rl, 10f);
                     String cl = nativeGetDevCusLabel();
-                    drawButton(c, rDevCus, 0xD91E2630, 0xFFBA68C8, cl == null ? "" : cl, 10f);
-                    drawButton(c, rRefresh, 0xE6156C43, 0xFF80CBC4, "解封并刷新联机", 11.5f);
+                    drawButton(c, rDevCus, 0xD9101418, 0xFF9FA8DA, cl == null ? "" : cl, 10f);
+                    drawButton(c, rRefresh, 0xD9182830, 0xFF78909C, "解封并刷新联机", 11.5f);
                     if (rBeauty.width() > 0) {
                         boolean bOn = true;
                         try { bOn = nativeGetBeautyGfxOn(); } catch (Throwable ignored) {}
-                        drawButton(c, rBeauty, bOn ? 0xE64A3410 : 0xD92A3038, bOn ? 0xFFFFD54F : 0xFF90A4AE,
-                                bOn ? "光影美化: 开" : "光影美化: 关", 11f);
+                        drawButton(c, rBeauty, bOn ? 0xD91A2024 : 0xD9101418, bOn ? 0xFFB0BEC5 : 0xFF607D8B,
+                                (nativeGetBeautyLabel() == null ? "GFX" : nativeGetBeautyLabel()) + (bOn ? ":开" : ":关"), 10.5f);
                     }
                     drawRosterPanel(c);
                 } else {
                     updateRects();
-                    drawButton(c, rRefresh, 0xD6156C43, 0xFF80CBC4, "解封/刷新联机", 10.5f);
+                    drawButton(c, rRefresh, 0xD9182830, 0xFF78909C, "解封/刷新联机", 10.5f);
                 }
             } catch (Throwable ignored) {}
             postInvalidateDelayed(30);
@@ -665,20 +666,20 @@ public class GnsjBridge {
                 if ((int) rBuf[i * R_STRIDE + 6] != 0) { anySel = true; break; }
             }
 
-            pBtnBg.setColor(0xD9141E26);
+            pBtnBg.setColor(0xD90C1014);
             c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnBg);
-            pBtnStroke.setColor(anySel ? 0xFFFFB74D : 0xFF42A5F5);
+            pBtnStroke.setColor(anySel ? 0xFFFFA726 : 0xFF78909C);
             pBtnStroke.setStrokeWidth(1.8f * dp);
             c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnStroke);
 
             String hdr = rosterOpen
                     ? ("玩家HP/ID表(" + rCount + "人) 点我收起")
                     : ("玩家HP/ID表(" + rCount + "人) 点我展开");
-            drawButton(c, rRosterHdr, 0xE6153242, anySel ? 0xFFFFB74D : 0xFF4FC3F7, hdr, 11.5f);
+            drawButton(c, rRosterHdr, 0xD9161E24, anySel ? 0xFFFFA726 : 0xFF90A4AE, hdr, 11.5f);
             if (!rosterOpen) return;
 
-            drawButton(c, rSelfBox, 0xCC102A1E, 0xFF66BB6A, "自己HP:" + (rSelfHp < 0 ? "--" : rSelfHp), 10.5f);
-            drawButton(c, rClearSel, 0xCC3A2323, 0xFFFF8A80, "取消勾选", 10f);
+            drawButton(c, rSelfBox, 0xCC101C18, 0xFF66BB6A, "自己HP:" + (rSelfHp < 0 ? "--" : rSelfHp), 10.5f);
+            drawButton(c, rClearSel, 0xCC2A1618, 0xFFFF8A80, "取消勾选", 10f);
 
             for (int i = 0; i < rK; i++) {
                 int gi = rPage * rK + i;
@@ -697,9 +698,9 @@ public class GnsjBridge {
                 RectF rr = rRowRects[i];
                 if (rr.width() <= 0) continue;
 
-                pBtnBg.setColor(sel ? 0xEE4A3410 : 0xC816222C);
+                pBtnBg.setColor(sel ? 0xEE3A2610 : 0xC710151A);
                 c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnBg);
-                pBtnStroke.setColor(sel ? 0xFFFFB74D : 0xFF3B4C59);
+                pBtnStroke.setColor(sel ? 0xFFFFA726 : 0xFF37474F);
                 pBtnStroke.setStrokeWidth((sel ? 2f : 1.1f) * dp);
                 c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnStroke);
 
@@ -778,10 +779,10 @@ public class GnsjBridge {
             }
 
             pBtnText.setTextAlign(Paint.Align.CENTER);
-            drawButton(c, rPagePrev, 0xD91E2630, 0xFF90A4AE, "上一页", 10.5f);
-            drawButton(c, rPageInfo, 0xD91E2630, anySel ? 0xFFFFB74D : 0xFF64B5F6,
+            drawButton(c, rPagePrev, 0xD9101418, 0xFF78909C, "上一页", 10.5f);
+            drawButton(c, rPageInfo, 0xD9101418, anySel ? 0xFFFFA726 : 0xFF78909C,
                     (rPage + 1) + "/" + pages + (anySel ? "页·定位" : "页(滑)"), 10f);
-            drawButton(c, rPageNext, 0xD91E2630, 0xFF90A4AE, "下一页", 10.5f);
+            drawButton(c, rPageNext, 0xD9101418, 0xFF78909C, "下一页", 10.5f);
         }
     }
 }
