@@ -23,6 +23,12 @@ public class GnsjBridge {
     private static native void nativeOnSize(int w, int h);
     private static native int nativeFillEsp(float[] arr, String[] labels);
     private static native void nativeScavAction(int action);
+    private static native String nativeGetBlastLabel();
+    private static native String nativeGetBoomNowLabel();
+    private static native int nativeToggleBlastMode();
+    private static native int nativeGetBlastMode();
+    private static native void nativeSetBlastMode(int m);
+    private static native boolean nativeIsManualBoomOn();
     private static native void nativeOnlineRefresh();
     private static native int nativeFillRoster(float[] nums, String[] names);
     private static native int nativeGetSelfHp();
@@ -81,6 +87,10 @@ public class GnsjBridge {
                     android.content.SharedPreferences bsp = act.getSharedPreferences("gnsj_beauty_gfx", 0);
                     nativeSetBeautyGfxInitial(bsp.getBoolean("on", true));
                 }
+                try {
+                    android.content.SharedPreferences msp = act.getSharedPreferences("gnsj_scav_modes", 0);
+                    nativeSetBlastMode(msp.getInt("blast_mode", 0));
+                } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
         }
 
@@ -142,6 +152,8 @@ public class GnsjBridge {
         private final RectF rDevCus = new RectF();
         private final RectF rRefresh = new RectF();
         private final RectF rBeauty = new RectF();
+        private final RectF rBlastMode = new RectF();
+        private final RectF rBoomNow = new RectF();
 
         // 玩家 HP/ID 表状态（只读 native 快照，翻页在本地即时完成）
         private static final int R_STRIDE = 10;
@@ -212,15 +224,17 @@ public class GnsjBridge {
         }
 
         private void updateRects() {
-            rTitle.set(12 * dp, 46 * dp, 132 * dp, 98 * dp);
-            rTarget.set(12 * dp, 104 * dp, 240 * dp, 134 * dp);
-            rMode.set(12 * dp, 139 * dp, 124 * dp, 167 * dp);
-            rAuto.set(128 * dp, 139 * dp, 240 * dp, 167 * dp);
-            rDevRnd.set(12 * dp, 173 * dp, 124 * dp, 201 * dp);
-            rDevCus.set(128 * dp, 173 * dp, 240 * dp, 201 * dp);
+            rTitle.set(12 * dp, 46 * dp, 132 * dp, 94 * dp);
+            rTarget.set(12 * dp, 99 * dp, 240 * dp, 127 * dp);
+            rMode.set(12 * dp, 132 * dp, 124 * dp, 159 * dp);
+            rAuto.set(128 * dp, 132 * dp, 240 * dp, 159 * dp);
+            rBlastMode.set(12 * dp, 164 * dp, 124 * dp, 191 * dp);
+            rBoomNow.set(128 * dp, 164 * dp, 240 * dp, 191 * dp);
+            rDevRnd.set(12 * dp, 196 * dp, 124 * dp, 223 * dp);
+            rDevCus.set(128 * dp, 196 * dp, 240 * dp, 223 * dp);
             if (mode == 2) {
-                rRefresh.set(12 * dp, 207 * dp, 240 * dp, 235 * dp);
-                if (isBeautySupported()) rBeauty.set(12 * dp, 241 * dp, 240 * dp, 269 * dp);
+                rRefresh.set(12 * dp, 228 * dp, 240 * dp, 255 * dp);
+                if (isBeautySupported()) rBeauty.set(12 * dp, 260 * dp, 240 * dp, 287 * dp);
                 else rBeauty.set(0, 0, 0, 0);
                 layoutRoster();
             } else {
@@ -385,13 +399,23 @@ public class GnsjBridge {
                 // 在按钮区域内的后续事件吞掉，避免触发游戏
                 return rTitle.contains(x, y) || rTarget.contains(x, y)
                         || rMode.contains(x, y) || rAuto.contains(x, y)
-                        || rDevRnd.contains(x, y) || rDevCus.contains(x, y);
+                        || rDevRnd.contains(x, y) || rDevCus.contains(x, y)
+                        || rBlastMode.contains(x, y) || rBoomNow.contains(x, y);
             }
             try {
                 if (rTitle.contains(x, y)) { nativeScavAction(1); return true; }
                 if (rTarget.contains(x, y)) { nativeScavAction(2); return true; }
                 if (rMode.contains(x, y)) { nativeScavAction(3); return true; }
                 if (rAuto.contains(x, y)) { nativeScavAction(4); return true; }
+                if (rBlastMode.contains(x, y)) {
+                    int m = nativeToggleBlastMode();
+                    try {
+                        getContext().getSharedPreferences("gnsj_scav_modes", 0).edit().putInt("blast_mode", m).apply();
+                    } catch (Throwable ignored) {}
+                    postInvalidate();
+                    return true;
+                }
+                if (rBoomNow.contains(x, y)) { nativeScavAction(8); postInvalidate(); return true; }
                 if (rDevRnd.contains(x, y)) { nativeScavAction(5); postInvalidate(); persistDevCfg(getContext()); return true; }
                 if (rDevCus.contains(x, y)) { showCustomDevDialog(); return true; }
             } catch (Throwable ignored) {}
@@ -586,6 +610,16 @@ public class GnsjBridge {
                     drawButton(c, rMode, 0xD91E2630, 0xFF90A4AE, ml == null ? "" : ml, 10.5f);
                     String al = nativeGetAutoLabel();
                     drawButton(c, rAuto, 0xD91E2630, 0xFF80CBC4, al == null ? "" : al, 10.5f);
+                    int bm = 0;
+                    try { bm = nativeGetBlastMode(); } catch (Throwable ignored) {}
+                    String bml = nativeGetBlastLabel();
+                    drawButton(c, rBlastMode, bm == 1 ? 0xE65D2414 : 0xD9153038, bm == 1 ? 0xFFFF8A65 : 0xFF4DD0E1,
+                            bml == null ? "" : bml, 10.5f);
+                    boolean mbOn = false;
+                    try { mbOn = nativeIsManualBoomOn(); } catch (Throwable ignored) {}
+                    String bnl = nativeGetBoomNowLabel();
+                    drawButton(c, rBoomNow, mbOn ? 0xE6B33900 : 0xE68A3B12, mbOn ? 0xFFFFE082 : 0xFFFFB74D,
+                            bnl == null ? "BOOM" : bnl, 10.5f);
                     String rl = nativeGetDevRndLabel();
                     drawButton(c, rDevRnd, 0xD91E2630, 0xFF64B5F6, rl == null ? "" : rl, 10f);
                     String cl = nativeGetDevCusLabel();
@@ -652,7 +686,8 @@ public class GnsjBridge {
                 int b = gi * R_STRIDE;
                 int nid = (int) rBuf[b];
                 int hp = (int) rBuf[b + 1];
-                boolean dead = ((int) rBuf[b + 2]) != 0 || hp <= 0;
+                boolean suspectedLock = rBuf[b + 9] > 0.5f;
+                boolean dead = (((int) rBuf[b + 2]) != 0 || hp <= 0) && !suspectedLock;
                 float dist = rBuf[b + 3];
                 float bear = rBuf[b + 4];
                 int team = (int) rBuf[b + 5];
@@ -698,32 +733,33 @@ public class GnsjBridge {
                 c.drawText("#" + nid, nx, ty1b, pBtnText);
 
                 // 第二行左：血条 + HP 数值 + 状态
-                int hpCol = dead ? 0xFF9E9E9E : (hp > 60 ? 0xFF34C759 : (hp > 25 ? 0xFFFFB300 : 0xFFFF3B30));
-                float ratio = dead ? 0f : Math.max(0f, Math.min(1f, hp / 100f));
-                float barL = leftTx, barR = barL + 56f * dp;
+                boolean fakeShown = suspectedLock && ((rBuf[b + 2] > 0.5f) || hp <= 0);
+                int hpCol = dead ? 0xFF9E9E9E : (fakeShown ? 0xFFFF8A65 : (hp > 60 ? 0xFF34C759 : (hp > 25 ? 0xFFFFB300 : 0xFFFF3B30)));
+                float ratio = dead ? 0f : (fakeShown ? 0.35f : Math.max(0f, Math.min(1f, hp / 100f)));
+                float barL = leftTx, barR = barL + 50f * dp;
                 float barT = rr.top + 21.5f * dp, barB = rr.top + 27.5f * dp;
                 c.drawRect(barL, barT, barR, barB, pHpBg);
                 if (ratio > 0f) {
                     pHp.setColor(hpCol);
                     c.drawRect(barL, barT, barL + (barR - barL) * ratio, barB, pHp);
                 }
-                pBtnText.setTextSize(10f * dp);
-                pBtnText.setColor(hpCol);
-                String hpTxt = dead ? "阵亡" : ("HP" + hp);
-                float ty2 = (l2y0 + l2y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
-                float hpTxX = barR + 5f * dp;
-                c.drawText(hpTxt, hpTxX, ty2, pBtnText);
-                float stX = hpTxX + pBtnText.measureText(hpTxt) + 3f * dp;
                 pBtnText.setTextSize(9.5f * dp);
-                if (sel) {
-                    pBtnText.setColor(0xFFFFD54F);
-                    c.drawText("已选", stX, ty2, pBtnText);
-                } else if ((st & 2) != 0) {
-                    pBtnText.setColor(0xFFFF8A65);
-                    c.drawText("强压", stX, ty2, pBtnText);
-                } else if ((st & 1) != 0) {
-                    pBtnText.setColor(0xFFFFF176);
-                    c.drawText("打击", stX, ty2, pBtnText);
+                pBtnText.setColor(hpCol);
+                String hpTxt = dead ? "阵亡" : (fakeShown ? "假死锁血" : ("HP" + hp));
+                float ty2 = (l2y0 + l2y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                float hpTxX = barR + 4f * dp;
+                c.drawText(hpTxt, hpTxX, ty2, pBtnText);
+                float stX = hpTxX + pBtnText.measureText(hpTxt) + 4f * dp;
+                pBtnText.setTextSize(9.5f * dp);
+                String tagTxt = null;
+                int tagCol = 0xFFFFFFFF;
+                if ((st & 2) != 0) { tagTxt = sel ? "推炸·已选" : "推炸"; tagCol = 0xFFFF7043; }
+                else if ((st & 1) != 0) { tagTxt = sel ? "打击·已选" : "打击"; tagCol = 0xFFFFF176; }
+                else if (suspectedLock) { tagTxt = sel ? "锁血?·已选" : "锁血?"; tagCol = 0xFFFF8A65; }
+                else if (sel) { tagTxt = "已选"; tagCol = 0xFFFFD54F; }
+                if (tagTxt != null) {
+                    pBtnText.setColor(tagCol);
+                    c.drawText(fitText(tagTxt, (rr.right - 88f * dp) - stX), stX, ty2, pBtnText);
                 }
 
                 // 右侧：距离+方位（找人定位），下方队伍+高低差

@@ -175,6 +175,16 @@ static bool fake_pv_isinvehicle(void* pv, const void*) { return g_mock_in_vehicl
 static void* g_mock_veh_rb = nullptr;
 static void* fake_veh_getrb_v(void* v, const void*) { return g_mock_veh_rb; }
 
+static jstring fake_new_string_utf(JNIEnv*, const char* bytes) { return (jstring)(uintptr_t)bytes; }
+static JNINativeInterface g_fake_jni_tbl;
+static JNIEnv* make_fake_env_for_test() {
+    static _JNIEnv s_fenv;
+    memset(&g_fake_jni_tbl, 0, sizeof(g_fake_jni_tbl));
+    g_fake_jni_tbl.NewStringUTF = (jstring (JNICALL *)(JNIEnv*, const char*))fake_new_string_utf;
+    s_fenv.functions = &g_fake_jni_tbl;
+    return &s_fenv;
+}
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL); setbuf(stderr, NULL);
     FILE* f = fopen("/proc/self/maps", "r");
@@ -719,27 +729,15 @@ try {
     CHECK(g_cmds.size() == sizeAfterBurst && g_scav_jobs.empty(), "Normal target burst stops after window (does not spam forever)");
     g_scav_target_idx.store(0);
 
-    // Suspected lock target enters pressure mode with t=0 & t=1 interference and ZERO t in 2..5
-    g_scav_jobs.clear(); g_cmds.clear(); g_scav_auto.store(true);
-    g_mock_lock_netid = 1002;
+    // v1.0.7 双模式默认（模式 0：纯伤害优先）下对正常掉血目标不推加炸
+    g_scav_jobs.clear(); g_cmds.clear(); g_scav_auto.store(false); g_scav_blast_mode.store(0);
+    g_scav_target_idx.store(1); g_mock_lock_netid = 0;
+    wf<int>(pE2, O_pc_health, 100); wf<uint8_t>(pE2, O_pc_dead, 0); wf<float>(pE2, O_pc_respT, 0.0f);
     scav_fire_once();
-    Vec3 baseP = get_mock_pos(pAlly);
-    wf<int>(pAlly, O_pc_health, 100); wf<uint8_t>(pAlly, O_pc_dead, 0); wf<float>(pAlly, O_pc_respT, 0.0f);
-    for (int k=0;k<32;k++) {
-        baseP.x += 0.45f; set_mock_pos(pAlly, baseP); // moves ~14m over 1.6s while staying alive
-        wf<int>(pAlly, O_pc_health, 100);
-        scav_tick();
-        usleep(50000);
-    }
-    bool hasPressureT1 = false; bool hasAnyExpl2_5 = false;
-    for (auto& c : g_cmds) {
-        if (c.t == 1) hasPressureT1 = true;
-        if (c.t >= 2 && c.t <= 5) hasAnyExpl2_5 = true;
-    }
-    CHECK(hasPressureT1 && !hasAnyExpl2_5, "Suspected lock triggers pressure mode with bullet hit packets, NEVER any dmgType 2..5 terrain/explosion packet");
-    g_mock_lock_netid = 0; g_scav_auto.store(false); scav_stop_all_jobs_soon();
-    for (int k=0;k<8;k++) { usleep(50000); scav_tick(); }
-    CHECK(g_scav_jobs.empty(), "Turning Scav auto (lianji) OFF clears all strike jobs cleanly");
+    for (int k=0;k<10;k++) { usleep(40000); scav_tick(); }
+    bool midAnyBoom = false; for (auto& c : g_cmds) if (c.t != 0) midAnyBoom = true;
+    CHECK(!midAnyBoom, "v1.0.7 default Smart mode uses pure damage only for normal HP-dropping target (no t=5 boom packets)");
+    g_scav_jobs.clear(); g_scav_target_idx.store(0);
 
     // Device ID spoof tests (all 4 configs)
     o_CmdSyncPlayersData = fake_o_SyncPlayersData;
@@ -954,6 +952,220 @@ try {
         set_mock_pos(pE2, savedE2P); wf<int>(pE2, O_pc_health, savedE2Hp); wf<uint8_t>(pE2, O_pc_dead, 0);
         g_mode = savedMode;
     }
+
+    // ================= v1.0.7 双模式 + 疑似锁血推加炸（假死/真死分离）全套测试 =================
+    printf("STEP 11C (v1.0.7 dual mode + push&boom)\n"); fflush(stdout);
+    try {
+        int savedMode11C = g_mode;
+        Vec3 sMeP = get_mock_pos(me), sAlP = get_mock_pos(pAlly), sE1P = get_mock_pos(pE1), sE2P = get_mock_pos(pE2);
+        int sAlHp = rf<int>(pAlly, O_pc_health), sE1Hp = rf<int>(pE1, O_pc_health), sE2Hp = rf<int>(pE2, O_pc_health);
+
+        g_mode = 2;
+        g_scav_blast_mode.store(0); g_scav_auto.store(false); g_scav_scope.store(0);
+        g_scav_sel_netid.store(0); g_scav_target_idx.store(0); g_scav_jobs.clear();
+        g_mock_lock_netid = 0; while (pop_action()) {}
+
+        // 原生 PlayerControl.Update 判死模拟：health<=0 && !dead -> dead=1, respawnTimer=8.0（与反汇编一致）
+        auto simNativeUpdateDeath = [](void* pc) {
+            int h = rf<int>(pc, O_pc_health);
+            uint8_t d = rf<uint8_t>(pc, O_pc_dead);
+            if (h <= 0 && !d) {
+                wf<uint8_t>(pc, O_pc_dead, 1);
+                wf<float>(pc, O_pc_respT, 8.0f);
+            }
+        };
+
+        // ---- 用例 A：纯伤害优先模式下，本地假死(dead=1)却在移动/飞行的无敌者 -> 自动进入推加炸 ----
+        set_mock_pos(pAlly, {0,0,50}); wf<int>(pAlly, O_pc_health, 100); wf<uint8_t>(pAlly, O_pc_dead, 0); wf<float>(pAlly, O_pc_respT, 0.0f);
+        g_scav_sel_netid.store(1002); g_scav_jobs.clear(); g_cmds.clear();
+        scav_fire_once(); // 第一发纯伤害，测试桩把本地镜像扣成负血
+
+        bool autoEnteredBoom = false, hasT5 = false, hasT1 = false, pureBeforeBoomOnly = true;
+        bool t5FormatOk = false, otherNetIdInBoom = false;
+        int firstBoomCmdIdx = -1;
+        Vec3 alPos = get_mock_pos(pAlly);
+        for (int k=0; k<40; k++) {
+            usleep(50000);
+            simNativeUpdateDeath(pAlly); // 本地 Update 判死置 dead=1
+            alPos.x += 0.45f;            // 对方本人开着无敌没死，继续移动/飞行！
+            set_mock_pos(pAlly, alPos);
+            scav_tick();
+            for (size_t ci=0; ci<g_cmds.size(); ci++) {
+                if (g_cmds[ci].t == 5 && firstBoomCmdIdx < 0) firstBoomCmdIdx = (int)ci;
+            }
+            if (firstBoomCmdIdx >= 0) { usleep(120000); scav_tick(); break; } // 再补一拍看推炸节奏
+        }
+        for (size_t ci=0; ci<g_cmds.size(); ci++) {
+            auto& c = g_cmds[ci];
+            if (c.t == 1) hasT1 = true;
+            if (firstBoomCmdIdx >= 0 && (int)ci < firstBoomCmdIdx && c.t != 0) pureBeforeBoomOnly = false;
+            if (c.t == 5) {
+                hasT5 = true;
+                if (c.target != 0) t5FormatOk = false;
+                if (c.data.find("Player1002:99999") != std::string::npos) t5FormatOk = true;
+                if (c.data.find("Player1003:") != std::string::npos || c.data.find("Player1004:") != std::string::npos || c.data.find("Player1001:") != std::string::npos)
+                    otherNetIdInBoom = true;
+            }
+        }
+        for (auto& j : g_scav_jobs) if (j.netId == 1002 && j.inBoom && j.sawFakeDeath) autoEnteredBoom = true;
+        CHECK(autoEnteredBoom && hasT5, "Auto push+boom: local fake-death (dead=1) with target still moving triggers inBoom and t=5 packets");
+
+        // 精确格式验证：t=5 包 _target=0、首行为目标坐标、行内只含 Player1002:99999
+        bool allT5WellFormed = hasT5;
+        for (auto& c : g_cmds) {
+            if (c.t == 5) {
+                float bx=-9999, by=0, bz=0;
+                int nread = sscanf(c.data.c_str(), "%f, %f, %f", &bx, &by, &bz);
+                if (c.target != 0 || nread != 3 || c.data.find("Player1002:99999") == std::string::npos) allT5WellFormed = false;
+            }
+        }
+        CHECK(allT5WellFormed && !otherNetIdInBoom, "Push+boom t=5 packet format: _target=0, pos header, exact Player<netId>:99999 line, zero other players");
+
+        CHECK(!hasT1 && pureBeforeBoomOnly, "No legacy bullet pressure t=1 packets ever sent; pure damage comes first before push+boom");
+
+        update_scav_roster_snapshot();
+        bool rosterShowsBoomAndLockFlag = false;
+        for (auto& e : g_scav_roster_snap) {
+            if (e.netId == 1002) rosterShowsBoomAndLockFlag = ((e.jobState & 2) != 0) && (e.suspectedLock == 1);
+        }
+        CHECK(rosterShowsBoomAndLockFlag, "Roster jobState bit1(推炸) and suspectedLock flag set for lock target so UI never shows 阵亡");
+
+        // 目标此时若发推炸仍在本地呈 dead=1，手动再点抹杀按钮不会转向打别人（strict netId）
+        g_cmds.clear();
+        scav_fire_once();
+        bool stillOnly1002 = true;
+        for (auto& c : g_cmds) {
+            if (c.t == 0 && c.target != 1002) stillOnly1002 = false;
+            if (c.t == 5 && c.data.find("Player1002:") == std::string::npos) stillOnly1002 = false;
+        }
+        CHECK(!g_cmds.empty() && stillOnly1002, "During push+boom on selected netId=1002, extra clicks never hit other players");
+        // 自动连击节流验证：紧接手动补发之后立刻调自动循环两次，不应在冷却内重复叠加推炸包
+        size_t cntBeforeAuto = g_cmds.size();
+        scav_fire_once(true); scav_fire_once(true);
+        size_t autoNewBooms = 0; for (size_t ci=cntBeforeAuto; ci<g_cmds.size(); ci++) if (g_cmds[ci].t == 5) autoNewBooms++;
+        CHECK(autoNewBooms == 0, "Auto-loop scav_fire_once(true) respects 420ms boom cooldown and never double-fires with scav_tick");
+
+        // ---- 用例 B：正常玩家被纯伤害真打死（躺地不动）-> 不误判锁血；收到真重生后立刻停火收工 ----
+        g_scav_jobs.clear(); g_cmds.clear();
+        g_scav_sel_netid.store(1003); g_scav_auto.store(false); g_scav_blast_mode.store(0);
+        set_mock_pos(pE1, {20,0,20}); wf<int>(pE1, O_pc_health, 100); wf<uint8_t>(pE1, O_pc_dead, 0); wf<float>(pE1, O_pc_respT, 0.0f);
+        scav_fire_once();
+        for (int k=0; k<26; k++) { // 1.3s 躺尸观察
+            usleep(50000);
+            simNativeUpdateDeath(pE1);
+            scav_tick();
+        }
+        bool normalSawFake = false, normalInBoom = false, hasBoomOnNormal = false;
+        for (auto& j : g_scav_jobs) if (j.netId == 1003) { normalSawFake = j.sawFakeDeath; normalInBoom = j.inBoom; }
+        for (auto& c : g_cmds) if (c.t == 5 || c.t == 1) hasBoomOnNormal = true;
+        CHECK(rf<uint8_t>(pE1, O_pc_dead) == 1 && !normalSawFake && !normalInBoom && !hasBoomOnNormal,
+              "Normal killed player lying still (dead=1): NEVER misjudged as lock, zero t=5/t=1 packets during corpse period");
+
+        // 模拟约 8s 正常重生周期走完，收到服务器 RpcRespawn：dead 1->0, health 回满，位置跳转到出生点
+        for (auto& j : g_scav_jobs) if (j.netId == 1003) j.firstDeadMs -= 6000; // 推进死亡持续时间（加速测试，不空等 8 秒）
+        wf<uint8_t>(pE1, O_pc_dead, 0); wf<int>(pE1, O_pc_health, 100); wf<float>(pE1, O_pc_respT, 0.0f);
+        set_mock_pos(pE1, {300, 0, 300}); // 重生点位置跳变
+        usleep(110000);
+        scav_tick();
+        bool job1003Gone = true;
+        for (auto& j : g_scav_jobs) if (j.netId == 1003) job1003Gone = false;
+        size_t cmdsAfterRespawn = g_cmds.size();
+        usleep(150000); scav_tick();
+        CHECK(job1003Gone && g_cmds.size() == cmdsAfterRespawn,
+              "After confirmed normal respawn (dead 1->0 after >=4.5s), job finishes and stops firing cleanly");
+
+        // ---- 用例 C：正常跑步移动但已掉血者（非满血、无假死）绝不触发推加炸（旧 movedDist>4m 误伤回归测试） ----
+        g_scav_jobs.clear(); g_cmds.clear();
+        g_scav_sel_netid.store(1004); g_scav_auto.store(true); // 故意开连击跑足够长时间跨过所有时间阈值
+        set_mock_pos(pE2, {0,0,0}); wf<int>(pE2, O_pc_health, 40); wf<uint8_t>(pE2, O_pc_dead, 0);
+        Vec3 e2Run = get_mock_pos(pE2);
+        for (int k=0; k<40; k++) { // 2.0 秒持续跑动 >30 米（旧判据 4m 早触发），但血量维持掉血态 35 非满血
+            usleep(50000);
+            e2Run.x += 0.8f; set_mock_pos(pE2, e2Run);
+            wf<int>(pE2, O_pc_health, 35);
+            scav_tick();
+        }
+        bool runTriggeredBoom = false;
+        for (auto& j : g_scav_jobs) if (j.netId == 1004 && j.inBoom) runTriggeredBoom = true;
+        for (auto& c : g_cmds) if (c.t == 5) runTriggeredBoom = true;
+        CHECK(!runTriggeredBoom, "Moving/running target (>30m in 2s) with non-full HP never triggers push+boom (old movedDist>4m false positive eliminated)");
+        // 关连击硬停止验证（即使把目标模拟为 wasDead 观察中，关连击也 200ms 内清干净）
+        g_scav_auto.store(false); scav_stop_all_jobs_soon();
+        usleep(240000); scav_tick();
+        CHECK(g_scav_jobs.empty(), "Turning Auto(lianji) OFF hard-clears ALL jobs within 200ms (including observation jobs)");
+
+        // ---- 用例 D：双模式切换 -> 模式 1 全程老方法爆破立即推加炸；模式 0 回到纯伤害 ----
+        g_scav_jobs.clear(); g_cmds.clear();
+        Java_com_gnsj_GnsjBridge_nativeSetBlastMode(nullptr, nullptr, 0);
+        int toggledTo = Java_com_gnsj_GnsjBridge_nativeToggleBlastMode(nullptr, nullptr);
+        CHECK(toggledTo == 1 && Java_com_gnsj_GnsjBridge_nativeGetBlastMode(nullptr, nullptr) == 1,
+              "nativeToggleBlastMode switches blast_mode 0->1 (JNI memoryless toggle for Java SP persistence)");
+        // 模式 1 下选中 pE2(1004) 直接抹杀：立即发 t=5 老方法包，无需等锁血判定
+        g_scav_sel_netid.store(1004); g_scav_auto.store(false); g_scav_jobs.clear(); g_cmds.clear();
+        wf<int>(pE2, O_pc_health, 50); wf<uint8_t>(pE2, O_pc_dead, 0);
+        set_mock_pos(pE2, {44.0f, 3.0f, -12.0f});
+        scav_fire_once();
+        bool blastAllImmediate = !g_cmds.empty(), blastLineExact = true;
+        for (auto& c : g_cmds) {
+            if (c.t != 5 || c.target != 0 || c.data.find("Player1004:99999") == std::string::npos ||
+                c.data.find("Player1003:") != std::string::npos || c.data.find("Player1002:") != std::string::npos) blastLineExact = false;
+        }
+        CHECK(blastAllImmediate && blastLineExact, "Full Blast mode (blast_mode=1) immediately sends t=5 boom+99999 packets on fire without waiting for lock detection");
+        Java_com_gnsj_GnsjBridge_nativeSetBlastMode(nullptr, nullptr, 0);
+        CHECK(Java_com_gnsj_GnsjBridge_nativeGetBlastMode(nullptr, nullptr) == 0, "nativeSetBlastMode restores mode 0 from saved preference");
+
+        // ---- 用例 E：手动“推加炸”按钮（nativeScavAction(8) -> 队列 9008 -> dispatch_queued_action_main）与 toggle 停止 ----
+        while (pop_action()) {}
+        g_scav_jobs.clear(); g_cmds.clear();
+        g_scav_sel_netid.store(1003); // 勾选 1003
+        set_mock_pos(pE1, {300, 0, 300}); // 从重生点又跑回当前位置
+        set_mock_pos(pE1, {12.5f, 1.0f, 33.25f});
+        wf<int>(pE1, O_pc_health, 100); wf<uint8_t>(pE1, O_pc_dead, 0);
+        Java_com_gnsj_GnsjBridge_nativeScavAction(nullptr, nullptr, 8);
+        int q9008 = pop_action();
+        bool d9008 = dispatch_queued_action_main(q9008);
+        bool manualBoomHitRightGuy = (g_cmds.size() == 1 && g_cmds[0].t == 5 && g_cmds[0].data.find("Player1003:99999") != std::string::npos);
+        CHECK(q9008 == 9008 && d9008 && manualBoomHitRightGuy && Java_com_gnsj_GnsjBridge_nativeIsManualBoomOn(nullptr, nullptr) == JNI_TRUE,
+              "Manual BOOM PUSH button (action 8 -> queue 9008 -> dispatch) immediately booms ONLY selected netId=1003");
+
+        // 再点一次手动推加炸 = 停止手动推炸
+        manual_scav_boom_main();
+        CHECK(Java_com_gnsj_GnsjBridge_nativeIsManualBoomOn(nullptr, nullptr) == JNI_FALSE,
+              "Tapping manual BOOM PUSH again toggles manual push+boom OFF");
+
+        // 验证 9005（随机假 ID）与 9004（连击）队列码都在 dispatch_queued_action_main 内消费，不再漏进 exec_button
+        while (pop_action()) {}
+        Java_com_gnsj_GnsjBridge_nativeScavAction(nullptr, nullptr, 5);
+        int q9005 = pop_action();
+        bool d9005 = dispatch_queued_action_main(q9005);
+        bool d9004 = dispatch_queued_action_main(9004);
+        CHECK(q9005 == 9005 && d9005 && d9004, "Queue codes 9005 (random fake ID, fixed dead-branch) and 9004 (auto) consumed by dispatch_queued_action_main");
+        g_scav_auto.store(false); g_scav_jobs.clear();
+        while (pop_action()) {}
+
+        // ---- 用例 F：中英文按钮文案 JNI 验证（fake JNIEnv） ----
+        JNIEnv* fenv = make_fake_env_for_test();
+        Java_com_gnsj_GnsjBridge_nativeSetBlastMode(nullptr, nullptr, 0);
+        std::string bl0 = (const char*)(uintptr_t)Java_com_gnsj_GnsjBridge_nativeGetBlastLabel(fenv, nullptr);
+        Java_com_gnsj_GnsjBridge_nativeSetBlastMode(nullptr, nullptr, 1);
+        std::string bl1 = (const char*)(uintptr_t)Java_com_gnsj_GnsjBridge_nativeGetBlastLabel(fenv, nullptr);
+        std::string bnIdle = (const char*)(uintptr_t)Java_com_gnsj_GnsjBridge_nativeGetBoomNowLabel(fenv, nullptr);
+        g_scav_jobs.clear(); manual_scav_boom_main();
+        std::string bnRun = (const char*)(uintptr_t)Java_com_gnsj_GnsjBridge_nativeGetBoomNowLabel(fenv, nullptr);
+        CHECK(!bl0.empty() && !bl1.empty() && bl0 != bl1 && bnIdle != bnRun, "Blast mode and manual BOOM labels reflect current state correctly");
+        manual_scav_boom_main(); // 清理手动任务
+
+        // 恢复现场
+        g_scav_sel_netid.store(0); g_scav_scope.store(0); g_scav_target_idx.store(0);
+        g_scav_auto.store(false); g_scav_blast_mode.store(0); g_scav_jobs.clear();
+        g_scav_manual_boom_cnt.store(0); g_scav_boom_active_cnt.store(0);
+        while (pop_action()) {}
+        set_mock_pos(me, sMeP); set_mock_pos(pAlly, sAlP); set_mock_pos(pE1, sE1P); set_mock_pos(pE2, sE2P);
+        wf<int>(pAlly, O_pc_health, sAlHp); wf<uint8_t>(pAlly, O_pc_dead, 0); wf<float>(pAlly, O_pc_respT, 0.0f);
+        wf<int>(pE1, O_pc_health, sE1Hp); wf<uint8_t>(pE1, O_pc_dead, 0); wf<float>(pE1, O_pc_respT, 0.0f);
+        wf<int>(pE2, O_pc_health, sE2Hp); wf<uint8_t>(pE2, O_pc_dead, 0); wf<float>(pE2, O_pc_respT, 0.0f);
+        g_mode = savedMode11C;
+    } catch (...) { printf("EXC caught in v1.0.7 block\n"); }
 
     set_devid_config(0, "");
     g_mode = MODE_SCAV ? 2 : 1;

@@ -597,15 +597,24 @@ static bool send_pure_damage_to(uint32_t targetNetId, uint8_t weaponId = 0, uint
     return true;
 }
 
-// 子弹型补压包（dmgType=1 bullet，仅用于已确认疑似锁血的目标）：不进入爆炸分支。
-// 在目标客户端走 ClientKillLogics 子弹分支：扣血 + GotHitFrom 受击反馈（镜头/音效/受击冷却），不挖地形。
-static bool send_bullet_pressure_to(uint32_t targetNetId, uint8_t weaponId = 0, uint8_t isNpcFlag = 0) {
+// 老方法“推加炸”包（dmgType=5 无攻击者高额点名伤害 + 独立爆炸物理冲击波）：
+// _data 格式: "<pos.x, pos.y, pos.z>\nPlayer<netId>:99999\n"
+// - PlayersManager 底层字典 key 即 "Player"+netId（GetPlayerById 同规则，RegisterPlayer 同时设为 GameObject.name），全局唯一不重名；
+// - HandleDamageRPC 行内按 Split(':')[0] 查 PlayersManager.GetPlayer 精准点人，伤害 int=99999 不受 byte 255 上限；
+// - 客户端参数 _target 传 0 -> HandleDamageRPC 里 issuedPlayer=GetPlayerById(0)=null，走无攻击者分支跳过友伤判断；
+// - 关键：该分支循环后独立调用 GameUtility.CreateExplosion 产生爆炸冲击波物理推力，不经过 ClientKillLogics，
+//   即便对方“无敌”把扣血函数全拦，爆炸推力照样在目标客户端把锁血者炸飞、炸停、打断飞行/炸图（这是老方法能治锁血的底牌）。
+// 代价（原生分支绑死，已在 UI/说明中如实告知）：每个客户端本地会在该坐标产生地形坑（DeformTerrain）。
+static bool send_scav_boom_packet(uint32_t targetNetId, Vec3 pos) {
     if (!targetNetId) return false;
     void* me = local_player();
     if (!me || (!o_CmdDamage && !M_pc_CmdDmg.ptr) || !p_str_new) return false;
-    void* s = p_str_new("1");
+    char head[96];
+    snprintf(head, sizeof(head), "%.2f, %.2f, %.2f\n", pos.x, pos.y, pos.z);
+    std::string data = std::string(head) + "Player" + std::to_string(targetNetId) + ":99999\n";
+    void* s = p_str_new(data.c_str());
     if (!s) return false;
-    call_CmdDamage(me, 1, weaponId, 255, targetNetId, isNpcFlag, s);
+    call_CmdDamage(me, 5, 0, 0, 0, 0, s);
     return true;
 }
 
@@ -766,174 +775,360 @@ static bool find_aim_target(Vec3& outWorldPos, Vec3& outDirFromCam, void* shootO
 static std::atomic<int> g_scav_target_idx{0};      // 当前选中的候选索引（对 targets 列表）
 static std::atomic<uint32_t> g_scav_sel_netid{0}; // HP/ID 表中勾选的指定玩家 netId（0=未指定；单体模式下严格锁定此人）
 static std::atomic<int> g_scav_scope{0};           // 0=单体目标, 1=全体敌人, 2=全体玩家
-static std::atomic<bool> g_scav_auto{false};       // 自动连续打击
+static std::atomic<bool> g_scav_auto{false};       // 自动连续打击（连击）
+static std::atomic<int> g_scav_blast_mode{0};      // 双模式：0=纯伤害优先（平时纯伤害不挖坑，疑似锁血自动推加炸）；1=全程老方法爆破推加炸
+static std::atomic<int> g_scav_manual_boom_cnt{0}; // 当前手动“推加炸”任务数（原子发布，供 UI 线程零锁读取按钮文案）
+static std::atomic<int> g_scav_boom_active_cnt{0}; // 当前处于推加炸中的任务总数（主线程写、UI 线程读，禁止跨线程遍历 vector）
 static std::vector<std::pair<std::string, float>> g_scav_target_names; // <labelWithDist, dist> 按距离升序
 static long long g_last_scav_fire = 0;
 
-// 抹杀任务（只在 Unity 主线程访问；目标列表 netId 集合供 UI 标签读取时加小锁）
+// 抹杀任务（只在 Unity 主线程访问；UI 只读原子计数或加锁快照）
 struct ScavJob {
     uint32_t netId = 0;
     void* obj = nullptr;
-    long long startMs = 0, nextFireMs = 0, untilMs = 0, lockUntilMs = 0;
+    long long startMs = 0, nextFireMs = 0, untilMs = 0, boomUntilMs = 0, forceStopMs = 0;
     long long lastSampleMs = 0;
     int shotsSent = 0, prevHp = -1, hpRebounds = 0;
-    float movedDist = 0;
-    Vec3 lastPos = {0,0,0};
-    bool inLockMode = false;
+    int samplesTotal = 0, samplesHighHp = 0;
+    // 真死 / 假死跟踪（依据 0.7.6 反汇编：远端玩家 respawnTimer 仅在 isLocalPlayer 分支递减，dead(+0x88) 仅服务器 RpcRespawn 清 0）：
+    bool wasDead = false;            // 当前是否观察到本地 dead==1
+    bool everDead = false;           // 本任务窗口内是否曾进入 dead==1
+    long long firstDeadMs = 0;       // 本轮 dead==1 首次出现时间
+    float deadMoveDist = 0;          // 本轮 dead==1 持续 0.3s 后的累计水平位移（纯伤害无推力，真尸体绝不动）
+    float lastX = 0, lastZ = 0;
+    long long lastZeroMs = 0;        // 最近一次观察到 hp<=0 的时间（用于无 dead 延迟直接回血回弹判据）
+    bool sawFakeDeath = false;       // 已抓到疑似锁血铁证（假死移动/超速回血/久不重生/高伤满血）
+    bool manualBoom = false;         // 手动“推加炸”按钮触发的任务（固定窗口，再点按钮可手动取消）
+    bool inBoom = false;             // 当前正处于推加炸模式
 };
 static std::vector<ScavJob> g_scav_jobs;
-static pthread_mutex_t g_scav_lk_mtx = PTHREAD_MUTEX_INITIALIZER;
-static int g_scav_lock_count = 0; // 当前处于锁血强压模式的目标数（供 UI 显示）
 
-static void scav_upsert_and_fire_once(void* targetObj, uint32_t netId) {
-    if (!targetObj || !netId || !valid_obj(targetObj)) return;
-    long long now = now_ms();
-    bool found = false;
-    for (auto& j : g_scav_jobs) {
-        if (j.netId == netId) {
-            found = true;
-            long long ext = j.inLockMode ? 6500 : 1300;
-            if (j.untilMs < now + ext) j.untilMs = now + ext;
-            if (j.inLockMode && j.lockUntilMs < now + 6500) j.lockUntilMs = now + 6500;
-            break;
+// 统计当前手动推炸任务数并发布给 UI 原子变量（主线程调用）
+static void sync_scav_manual_boom_count_main() {
+    int n = 0;
+    for (auto& j : g_scav_jobs) if (j.manualBoom) n++;
+    g_scav_manual_boom_cnt.store(n, std::memory_order_relaxed);
+}
+
+static ScavJob* scav_find_job(uint32_t netId) {
+    for (auto& j : g_scav_jobs) if (j.netId == netId) return &j;
+    return nullptr;
+}
+
+static void scav_init_job_fields(ScavJob& j, void* targetObj, uint32_t netId, long long now) {
+    j.netId = netId; j.obj = targetObj;
+    j.startMs = now; j.untilMs = now + 1300; j.nextFireMs = now + 130; j.boomUntilMs = 0; j.forceStopMs = 0;
+    j.lastSampleMs = now; j.prevHp = (O_pc_health >= 0) ? rf<int>(targetObj, O_pc_health) : -1;
+    j.shotsSent = 0; j.hpRebounds = 0; j.samplesTotal = 0; j.samplesHighHp = 0;
+    j.wasDead = false; j.everDead = false; j.firstDeadMs = 0; j.deadMoveDist = 0;
+    j.lastX = obj_pos(targetObj).x; j.lastZ = obj_pos(targetObj).z; j.lastZeroMs = 0;
+    j.sawFakeDeath = false; j.manualBoom = false; j.inBoom = false;
+}
+
+// 进入推加炸状态并立刻在目标当前坐标打第一发（纯伤害优先模式下被自动调用，或双模式=全程爆破/手动推加炸时调用）
+static void scav_enter_boom_now(ScavJob& j, long long now, long long windowMs, bool manual) {
+    j.inBoom = true;
+    if (manual) { j.manualBoom = true; j.boomUntilMs = now + windowMs; }
+    else if (j.boomUntilMs < now + windowMs) j.boomUntilMs = now + windowMs;
+    if (j.untilMs < j.boomUntilMs) j.untilMs = j.boomUntilMs;
+    if (j.obj && valid_obj(j.obj) && now >= j.nextFireMs - 60) {
+        if (send_scav_boom_packet(j.netId, obj_pos(j.obj))) {
+            j.shotsSent++;
+            j.nextFireMs = now + 420; // 420ms 一发连续推加炸：冲击波连绵不断压住目标，又不过度轰炸
         }
-    }
-    if (!found) {
-        ScavJob j;
-        j.netId = netId; j.obj = targetObj;
-        j.startMs = now; j.untilMs = now + 1300; j.nextFireMs = now + 130;
-        j.lastSampleMs = now; j.lastPos = obj_pos(targetObj);
-        j.prevHp = (O_pc_health >= 0) ? rf<int>(targetObj, O_pc_health) : -1;
-        g_scav_jobs.push_back(j);
-    }
-    // 立即先发一轮纯致命伤害（dmgType=0 按 netId，255 伤害，不炸飞不挖坑）
-    if (send_pure_damage_to(netId, 0, 255, 0)) {
-        for (auto& j : g_scav_jobs) if (j.netId == netId) { j.shotsSent++; j.nextFireMs = now + 130; break; }
     }
 }
 
-static void scav_fire_once() {
+// 在候选列表中按 netId 精确找人（只认 netId 与对象有效性；绝不因本地 hp<=0/dead=1 拒绝——本地假死正是锁血特征！）
+static void* find_player_by_netid_main(uint32_t netId) {
+    if (!netId) return nullptr;
+    void* me = local_player();
+    void* found = nullptr;
+    each_dict(dict_players(), [&](void* k, void* v) -> bool {
+        if (!valid_obj(v) || v == me) return true;
+        if (get_netid(v) == netId) { found = v; return false; }
+        return true;
+    });
+    return found;
+}
+
+// 纯伤害优先模式下的单次抹杀：对指定 targetObj 建立/续期任务并按需立即补一发纯伤害
+static void scav_upsert_pure_once(void* targetObj, uint32_t netId, bool fromAutoLoop = false) {
+    if (!targetObj || !netId || !valid_obj(targetObj)) return;
+    long long now = now_ms();
+    bool blastAll = (g_scav_blast_mode.load() == 1);
+    ScavJob* j = scav_find_job(netId);
+    bool created = (j == nullptr);
+    if (!j) {
+        ScavJob nj;
+        scav_init_job_fields(nj, targetObj, netId, now);
+        nj.nextFireMs = now; // 新建任务允许立即发第一发
+        g_scav_jobs.push_back(nj);
+        j = &g_scav_jobs.back();
+    } else {
+        if (j->untilMs < now + 1300) j->untilMs = now + 1300;
+    }
+    if (blastAll) {
+        // 全程老方法爆破模式：进入/保持推加炸（节奏由 nextFireMs 统一控制，避免连击与 tick 重复叠加）
+        j->inBoom = true;
+        if (j->boomUntilMs < now + 6000) j->boomUntilMs = now + 6000;
+        if (j->untilMs < j->boomUntilMs) j->untilMs = j->boomUntilMs;
+        if ((created || !fromAutoLoop || now >= j->nextFireMs) && send_scav_boom_packet(netId, obj_pos(targetObj))) {
+            j->shotsSent++; j->nextFireMs = now + 420;
+        }
+        sync_scav_manual_boom_count_main();
+        return;
+    }
+    // 若已在自动推炸中：再点抹杀 = 推加炸续期并立即补一发
+    if (j->inBoom) {
+        if (j->boomUntilMs < now + 6000) j->boomUntilMs = now + 6000;
+        if (j->untilMs < j->boomUntilMs) j->untilMs = j->boomUntilMs;
+        if ((!fromAutoLoop || now >= j->nextFireMs - 60) && send_scav_boom_packet(netId, obj_pos(targetObj))) {
+            j->shotsSent++; j->nextFireMs = now + 420;
+        }
+        return;
+    }
+    // 纯伤害模式：目标若正处于本地 dead=1 观察期（可能真死躺尸也可能假死），不盲目补刀，交给 scav_tick 判定；否则立即发一发纯伤害
+    bool isDeadNow = (O_pc_dead >= 0) ? (rf<uint8_t>(targetObj, O_pc_dead) != 0) : false;
+    if (!isDeadNow && (created || !fromAutoLoop || now >= j->nextFireMs - 60)) {
+        if (send_pure_damage_to(netId, 0, 255, 0)) { j->shotsSent++; j->nextFireMs = now + 130; }
+    }
+}
+
+static void scav_fire_once(bool fromAutoLoop = false) {
     void* me = local_player();
     if (!me) return;
     int scope = g_scav_scope.load();
-    std::vector<TargetCand> players;
-    collect_candidates(players, false, false, scope == 1, false); // scope 1 跳过队友只打敌人
-    if (players.empty()) return;
-
     if (scope == 0) {
         uint32_t selNid = g_scav_sel_netid.load();
         if (selNid != 0) {
-            // 用户在 HP/ID 表明确勾选了谁：严格按 netId 只打他；找不到或已阵亡宁可停火也绝不回退误伤其他人
-            void* target = nullptr;
-            each_dict(dict_players(), [&](void* k, void* v) -> bool {
-                if (!valid_obj(v) || v == me) return true;
-                if (get_netid(v) == selNid) { target = v; return false; }
-                return true;
-            });
+            // 用户明确勾选了谁：严格只针对该 netId（含其本地假死状态）；目标离场找不到则宁停火也绝不回退打别人
+            void* target = find_player_by_netid_main(selNid);
             if (!target) {
                 static long long s_lastSelMissLog = 0;
                 long long tn = now_ms();
                 if (tn - s_lastSelMissLog > 2000) { s_lastSelMissLog = tn; logf("Scav selected netId=%u not in players dict; hold fire (never hit others)", selNid); }
                 return;
             }
-            int hp = (O_pc_health >= 0) ? rf<int>(target, O_pc_health) : 100;
-            uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(target, O_pc_dead) : 0;
-            if (deadB || hp <= 0) {
-                static long long s_lastSelDeadLog = 0;
-                long long tn = now_ms();
-                if (tn - s_lastSelDeadLog > 2000) { s_lastSelDeadLog = tn; logf("Scav selected netId=%u dead/respawning (hp=%d); hold fire", selNid, hp); }
-                return;
-            }
-            scav_upsert_and_fire_once(target, selNid);
+            scav_upsert_pure_once(target, selNid, fromAutoLoop);
             return;
         }
+        // 未勾选具体人：与原生最近/索引候选一致（onlyAlive=false，不因本地假死把锁血者从候选里踢掉）
+        std::vector<TargetCand> players;
+        collect_candidates(players, false, false, false, false);
+        if (players.empty()) return;
         std::sort(players.begin(), players.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
         int want = g_scav_target_idx.load();
         want = ((want % (int)players.size()) + (int)players.size()) % (int)players.size();
-        scav_upsert_and_fire_once(players[want].obj, get_netid(players[want].obj));
+        scav_upsert_pure_once(players[want].obj, get_netid(players[want].obj), fromAutoLoop);
     } else {
-        for (auto& t : players) scav_upsert_and_fire_once(t.obj, get_netid(t.obj));
+        // scope 1 全体敌人（跳过队友）/ scope 2 全体玩家；each job 独立成包，各打各的位置、各行只写各自己的 Player<netId>
+        std::vector<TargetCand> players;
+        collect_candidates(players, false, false, scope == 1, false);
+        for (auto& t : players) scav_upsert_pure_once(t.obj, t.netId, fromAutoLoop);
     }
 }
 
-// 主线程周期推进：先纯伤害打死；若疑似对方本地锁血（血量反复被回满或持续移动不进入重生），进入非地形破坏的强压干扰
+// 手动“推加炸”按钮（Unity 主线程执行）：立即对当前锁定目标开启 8 秒推加炸；若已有手动推炸任务再点一次则停止全部手动推炸
+static void manual_scav_boom_main() {
+    long long now = now_ms();
+    bool anyManual = false;
+    for (auto& j : g_scav_jobs) if (j.manualBoom) { anyManual = true; break; }
+    if (anyManual) {
+        for (auto it = g_scav_jobs.begin(); it != g_scav_jobs.end();) {
+            if (it->manualBoom) it = g_scav_jobs.erase(it); else ++it;
+        }
+        sync_scav_manual_boom_count_main();
+        logf("Manual Scav push+boom toggled OFF (all manual boom jobs cleared)");
+        return;
+    }
+    int scope = g_scav_scope.load();
+    std::vector<std::pair<void*, uint32_t>> targets;
+    if (scope == 0) {
+        uint32_t selNid = g_scav_sel_netid.load();
+        if (selNid != 0) {
+            void* t = find_player_by_netid_main(selNid);
+            if (!t) { logf("Manual Scav boom: selected netId=%u not found, hold fire", selNid); return; }
+            targets.push_back({t, selNid});
+        } else {
+            std::vector<TargetCand> players;
+            collect_candidates(players, false, false, false, false);
+            if (players.empty()) return;
+            std::sort(players.begin(), players.end(), [](const TargetCand& a, const TargetCand& b) { return a.dist < b.dist; });
+            int want = ((g_scav_target_idx.load() % (int)players.size()) + (int)players.size()) % (int)players.size();
+            targets.push_back({players[want].obj, get_netid(players[want].obj)});
+        }
+    } else {
+        std::vector<TargetCand> players;
+        collect_candidates(players, false, false, scope == 1, false);
+        for (auto& t : players) targets.push_back({t.obj, t.netId});
+    }
+    for (auto& pr : targets) {
+        if (!pr.first || !pr.second || !valid_obj(pr.first)) continue;
+        ScavJob* j = scav_find_job(pr.second);
+        if (!j) {
+            ScavJob nj; scav_init_job_fields(nj, pr.first, pr.second, now);
+            g_scav_jobs.push_back(nj);
+            j = &g_scav_jobs.back();
+        }
+        j->nextFireMs = now; // 允许立即打第一发
+        scav_enter_boom_now(*j, now, 8000, true);
+    }
+    sync_scav_manual_boom_count_main();
+    logf("Manual Scav push+boom started for %zu target(s), 8s window", targets.size());
+}
+
+// 主线程周期推进：纯伤害打死；疑似锁血（本地假死却移动/超速回血/久不重生/持续满血）自动推加炸
 static void scav_tick() {
     long long now = now_ms();
-    int lockCnt = 0;
 
     for (size_t i = 0; i < g_scav_jobs.size();) {
         ScavJob& j = g_scav_jobs[i];
+        if (j.forceStopMs && now >= j.forceStopMs) {
+            g_scav_jobs.erase(g_scav_jobs.begin() + i);
+            continue;
+        }
         if (!valid_obj(j.obj) || get_netid(j.obj) != j.netId) {
             g_scav_jobs.erase(g_scav_jobs.begin() + i);
             continue;
         }
 
+        bool finishedNormalRespawn = false;
         if (now - j.lastSampleMs >= 100) {
             Vec3 pos = obj_pos(j.obj);
-            float dx = pos.x - j.lastPos.x, dz = pos.z - j.lastPos.z;
-            j.movedDist += sqrtf(dx*dx + dz*dz);
-            j.lastPos = pos;
+            float dx = pos.x - j.lastX, dz = pos.z - j.lastZ;
+            float stepDist = sqrtf(dx*dx + dz*dz);
+            j.lastX = pos.x; j.lastZ = pos.z;
+
             int hp = (O_pc_health >= 0) ? rf<int>(j.obj, O_pc_health) : -1;
             float respT = (O_pc_respT >= 0) ? rf<float>(j.obj, O_pc_respT) : 0.0f;
             uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(j.obj, O_pc_dead) : 0;
+            (void)respT; // 远端玩家 respawnTimer 在本地不倒数（仅 isLocalPlayer 分支递减），不参与判据
 
-            // 我们本地已把血量打到 <=0，但没进入重生计时血量又回满 -> 对方客户端在上报正血量（锁血特征）
-            if (j.prevHp <= 0 && hp > 0 && respT <= 0.01f) j.hpRebounds++;
+            j.samplesTotal++;
+            if (hp >= 85) j.samplesHighHp++;
+
+            if (deadB != 0) {
+                if (!j.wasDead) {
+                    j.wasDead = true; j.everDead = true;
+                    j.firstDeadMs = now; j.deadMoveDist = 0;
+                } else {
+                    // 跳过刚死亡 0.3s 内的物理余量/插值过渡，之后累计水平位移
+                    if (now - j.firstDeadMs >= 300) j.deadMoveDist += stepDist;
+                    // 铁证 1：本地已标 dead=1（假死），人却还在持续移动/飞行（纯伤害无爆炸推力，真尸体绝不会自己走 1m）
+                    if (j.deadMoveDist > 1.0f) j.sawFakeDeath = true;
+                    // 铁证 2：本地 dead=1 超过 11.5 秒仍不消失（正常重生约 8s + 3.5s 网络延迟余量）-> 卡死不重生型锁血
+                    if (now - j.firstDeadMs > 11500) j.sawFakeDeath = true;
+                }
+            } else {
+                if (j.wasDead) {
+                    long long deadDur = now - j.firstDeadMs;
+                    j.wasDead = false; j.firstDeadMs = 0; j.deadMoveDist = 0;
+                    if (deadDur < 4500 && hp > 20) {
+                        // 铁证 3：标死后不到 4.5s（正常躺满约 8s）就满血复活且没走正常重生周期 -> 锁血回血
+                        j.hpRebounds++; j.sawFakeDeath = true;
+                    } else {
+                        // 真正走完死亡重生流程：目标确实被打死过一次并已正常重生！本轮单体抹杀完成，立刻停火清任务
+                        finishedNormalRespawn = true;
+                    }
+                }
+                // 铁证 4：没置 dead 而直接血量从 <=0 弹回正血（高频锁血回写），短时间内反复发生 >=2 次
+                if (j.prevHp <= 0 && hp > 0) {
+                    long long dtZero = (j.lastZeroMs > 0) ? (now - j.lastZeroMs) : 999999;
+                    if (dtZero < 1500) j.hpRebounds++;
+                    j.lastZeroMs = now;
+                    if (j.hpRebounds >= 2) j.sawFakeDeath = true;
+                }
+                if (hp <= 0) j.lastZeroMs = now;
+            }
             j.prevHp = hp;
             j.lastSampleMs = now;
 
-            if (!j.inLockMode && now - j.startMs >= 900 && j.shotsSent >= 6) {
-                (void)deadB; (void)hp;
-                bool stillRunning = (j.movedDist > 4.0f);
-                if (j.hpRebounds >= 2 || stillRunning) {
-                    j.inLockMode = true;
-                    j.lockUntilMs = now + 6000;
-                    if (j.untilMs < j.lockUntilMs) j.untilMs = j.lockUntilMs;
-                    logf("Scav target netId=%u suspected local HP-lock, enter pressure mode 6s (rebounds=%d, moved=%.1f)", j.netId, j.hpRebounds, j.movedDist);
-                }
+            // 铁证 5：纯伤害连发 >=14 发（每发 255 伤害）、持续 >=1.8s，目标从未进入 dead 且 90% 采样血量 >=85（满血不掉）
+            if (!j.sawFakeDeath && !j.everDead && j.shotsSent >= 14 && now - j.startMs >= 1800 &&
+                j.samplesTotal >= 12 && j.samplesHighHp * 10 >= j.samplesTotal * 9) {
+                j.sawFakeDeath = true;
             }
-            // 若目标进入正常重生计时（已被打死），立刻退出强压并停止本轮打击
-            if (respT > 0.05f) {
-                if (j.inLockMode) j.inLockMode = false;
-                g_scav_jobs.erase(g_scav_jobs.begin() + i);
+        }
+
+        if (finishedNormalRespawn) {
+            // 目标确认走完正常死亡重生（真被打死并复活）：本轮任务圆满收工（若开着“连击”，外层连击循环会按需开启新一轮）
+            g_scav_jobs.erase(g_scav_jobs.begin() + i);
+            continue;
+        }
+
+        // 双模式 1（全程老方法爆破）：所有任务保持推加炸
+        if (g_scav_blast_mode.load() == 1) {
+            if (!j.inBoom) j.inBoom = true;
+        }
+
+        if (j.inBoom) {
+            bool isManualWindow = j.manualBoom;
+            if (now >= j.boomUntilMs) {
+                if (g_scav_auto.load() && !isManualWindow) {
+                    // 开着连击且自动推炸窗口到期：退回纯伤害重新探测（清除本轮嫌疑标记重新观察）
+                    j.inBoom = false; j.sawFakeDeath = false; j.hpRebounds = 0;
+                    j.shotsSent = 0; j.samplesTotal = 0; j.samplesHighHp = 0; j.everDead = false;
+                    j.untilMs = now + 1300; j.nextFireMs = now + 130;
+                } else {
+                    // 单次任务窗口结束（或手动推炸 8s 到期）：干净收工清任务，绝不无限挂后台
+                    g_scav_jobs.erase(g_scav_jobs.begin() + i);
+                    continue;
+                }
+            } else {
+                if (!j.forceStopMs && now >= j.nextFireMs) {
+                    if (send_scav_boom_packet(j.netId, obj_pos(j.obj))) {
+                        j.shotsSent++;
+                        j.nextFireMs = now + 420;
+                    } else {
+                        j.nextFireMs = now + 200;
+                    }
+                }
+                i++;
                 continue;
             }
         }
 
-        bool active = g_scav_auto.load() || (now < j.untilMs);
-        if (active && now >= j.nextFireMs) {
-            if (j.inLockMode && (g_scav_auto.load() || now < j.lockUntilMs)) {
-                // 强压模式：交替发送纯伤害（dmgType=0）与子弹受击反馈包（dmgType=1，GotHitFrom），全程 0 爆炸 0 挖坑
-                if ((j.shotsSent & 1) == 0) send_pure_damage_to(j.netId, 0, 255, 0);
-                else send_bullet_pressure_to(j.netId, 0, 0);
-                j.nextFireMs = now + 110;
-            } else {
-                send_pure_damage_to(j.netId, 0, 255, 0);
-                j.nextFireMs = now + 130;
-            }
-            j.shotsSent++;
+        // 纯伤害模式分支：
+        // 自动判锁血开启条件：双模式=纯伤害优先 且 抓到锁血铁证 -> 自动推加炸（用户核心需求：只要检测到对方疑似锁血就推加炸）
+        if (g_scav_blast_mode.load() == 0 && j.sawFakeDeath) {
+            j.nextFireMs = now; // 允许立刻进推炸
+            logf("Scav target netId=%u confirmed suspected HP-lock/fake-death (fakeMove=%.2fm rebounds=%d samples=%d/%d); auto push+boom!",
+                 j.netId, j.deadMoveDist, j.hpRebounds, j.samplesHighHp, j.samplesTotal);
+            scav_enter_boom_now(j, now, 6000, false);
+            i++;
+            continue;
         }
 
-        bool expired = !g_scav_auto.load() && now >= j.untilMs && now >= j.lockUntilMs;
+        // 纯伤害发包：目标本地 dead=1 观察期（正常躺尸）暂停鞭尸观察；否则按 130ms 间隔发纯伤害
+        if (!j.wasDead && (g_scav_auto.load() || now < j.untilMs) && now >= j.nextFireMs) {
+            send_pure_damage_to(j.netId, 0, 255, 0);
+            j.shotsSent++;
+            j.nextFireMs = now + 130;
+        }
+
+        // 过期回收（连击关闭时）：非观察期且纯伤害窗口到期，或任务总寿命超过 14s 兜底（防无限残留）
+        bool expired = !g_scav_auto.load() && ((!j.wasDead && now >= j.untilMs) || (now - j.startMs > 14000));
         if (expired) {
             g_scav_jobs.erase(g_scav_jobs.begin() + i);
             continue;
         }
-        if (j.inLockMode) lockCnt++;
         i++;
     }
 
-    pthread_mutex_lock(&g_scav_lk_mtx);
-    g_scav_lock_count = lockCnt;
-    pthread_mutex_unlock(&g_scav_lk_mtx);
+    sync_scav_manual_boom_count_main();
+    int bc = 0; for (auto& j : g_scav_jobs) if (j.inBoom) bc++;
+    g_scav_boom_active_cnt.store(bc, std::memory_order_relaxed);
 }
 
 static void scav_stop_all_jobs_soon() {
     long long lim = now_ms() + 200;
     for (auto& j : g_scav_jobs) {
-        if (j.untilMs > lim) j.untilMs = lim;
-        if (j.lockUntilMs > lim) j.lockUntilMs = lim;
+        j.forceStopMs = lim; // 硬停止时间：无论是否处于 wasDead 观察期，到点无条件清任务
+        j.manualBoom = false;
+        j.sawFakeDeath = false; // 防止收尾前再触发自动推炸
     }
+    sync_scav_manual_boom_count_main();
 }
 
 // ---------------- 玩家 HP/ID 列表勾选（只在 Unity 主线程改 g_scav_jobs；UI 线程通过动作队列触发） ----------------
@@ -951,6 +1146,7 @@ static void apply_scav_selection_main(uint32_t netId) {
         for (auto it = g_scav_jobs.begin(); it != g_scav_jobs.end();) {
             if (it->netId == netId) it = g_scav_jobs.erase(it); else ++it;
         }
+        sync_scav_manual_boom_count_main();
         logf("Scav selection toggled OFF for netId=%u", netId);
         return;
     }
@@ -961,6 +1157,7 @@ static void apply_scav_selection_main(uint32_t netId) {
     for (auto it = g_scav_jobs.begin(); it != g_scav_jobs.end();) {
         if (it->netId != netId) it = g_scav_jobs.erase(it); else ++it;
     }
+    sync_scav_manual_boom_count_main();
     logf("Scav target selected in HP/ID table: netId=%u (strict single netId, old other jobs cleared)", netId);
 }
 
@@ -989,8 +1186,9 @@ struct ScavRosterEnt {
     float bearDeg = 0; // 相对镜头水平朝向的偏角（-180..180，正数=在镜头右侧，负数=左侧；无镜头时为世界方位角）
     int teamRel = 0;   // 1=队友, 0=敌方/未知
     int selected = 0;
-    int jobState = 0;  // bit0=有进行中的抹杀任务, bit1=锁血强压中
+    int jobState = 0;  // bit0=有进行中的抹杀任务, bit1=推加炸中
     float dy = 0;      // 目标相对我的高度差（米，正值=在我上方，飞行高度一目了然）
+    int suspectedLock = 0; // 1=当前疑似锁血/本地假死或正在被推加炸（UI 用来避免把假死误显示成“阵亡”）
     std::string name;  // 昵称 _playerID
 };
 static std::vector<ScavRosterEnt> g_scav_roster_snap; // 受 g_esp_mtx 保护
@@ -1048,6 +1246,7 @@ static void update_scav_roster_snapshot() {
         uint8_t deadB = (O_pc_dead >= 0) ? rf<uint8_t>(v, O_pc_dead) : 0;
         float respT = (O_pc_respT >= 0) ? rf<float>(v, O_pc_respT) : 0.0f;
         e.dead = (deadB || e.hp <= 0 || respT > 0.05f) ? 1 : 0;
+        // 注意：e.dead 先按本地字段记录，下面循环若抓到正在推炸/假死会置 e.suspectedLock，由 Java 综合判断是否显示“阵亡”
         Vec3 p = obj_pos(v);
         float dx = p.x - myPos.x, dz = p.z - myPos.z;
         e.dy = p.y - myPos.y;
@@ -1065,7 +1264,11 @@ static void update_scav_roster_snapshot() {
         std::string gn = obj_go_name(v);
         e.name = !pid.empty() ? pid : (!gn.empty() ? gn : ("Player" + std::to_string(nid)));
         for (auto& j : g_scav_jobs) {
-            if (j.netId == nid) { e.jobState |= 1; if (j.inLockMode) e.jobState |= 2; }
+            if (j.netId == nid) {
+                e.jobState |= 1;
+                if (j.inBoom) e.jobState |= 2;
+                if (j.inBoom || j.sawFakeDeath || (j.wasDead && j.deadMoveDist > 0.5f)) e.suspectedLock = 1;
+            }
         }
         out.push_back(e);
         return true;
@@ -3232,37 +3435,29 @@ static void ensure_main_init() {
     }
 }
 
-static void h_EventSystemUpdate(void* self, const void* m) {
-    if (!o_EventSystemUpdate) return;
-    // 先在主线程做首次初始化，再调原 Update（初始化完本帧后面逻辑即可用）
-    ensure_main_init();
-    if (!o_EventSystemUpdate) return;
-    o_EventSystemUpdate(self, m);
-    g_main_tid.store(syscall(SYS_gettid), std::memory_order_relaxed);
-    if (!g_core_ready.load()) return;
-    g_tick_count.fetch_add(1, std::memory_order_relaxed);
-
-    // 周期动作消费与定时任务
-    for (int guard = 0; guard < 32; guard++) {
-        int a = pop_action();
-        if (!a) break;
+// 队列动作分发（Unity 主线程执行）：返回 true 表示该动作码已消费，false 则交给 exec_button 通用菜单按钮处理
+static bool dispatch_queued_action_main(int a) {
         if (a == -100) {
             clear_scav_selection_main(); // 表头“取消勾选”按钮
-            continue;
+            return true;
         }
         if (a <= -1001) {
             apply_scav_selection_main((uint32_t)(-a - 1000)); // 表行勾选：编码 -(netId + 1000)
-            continue;
+            return true;
         }
         if (a == 9007) {
             apply_beauty_gfx_state_main(true);
-            continue;
+            return true;
         }
         if (a == 9006) {
             request_online_refresh_main(); // 悬浮“解封/刷新联机”按钮 -> 已在 Unity 主线程执行
-            continue;
+            return true;
         }
-        if (a >= 9001 && a <= 9004) {
+        if (a == 9008) {
+            manual_scav_boom_main(); // 悬浮“推加炸”按钮（Unity 主线程执行）
+            return true;
+        }
+        if (a >= 9001 && a <= 9005) {
             int sub = a - 9000;
             if (sub == 1) { g_last_scav_fire = now_ms(); scav_fire_once(); }
             else if (sub == 2) { clear_scav_selection_main(); g_scav_scope.store(0); g_scav_target_idx.fetch_add(1); }
@@ -3277,9 +3472,26 @@ static void h_EventSystemUpdate(void* self, const void* m) {
                 if (!nv) scav_stop_all_jobs_soon();
             }
             else if (sub == 5) { toggle_scav_random_devid(); }
-            continue;
+            return true;
         }
-        exec_button(a);
+    return false;
+}
+
+static void h_EventSystemUpdate(void* self, const void* m) {
+    if (!o_EventSystemUpdate) return;
+    // 先在主线程做首次初始化，再调原 Update（初始化完本帧后面逻辑即可用）
+    ensure_main_init();
+    if (!o_EventSystemUpdate) return;
+    o_EventSystemUpdate(self, m);
+    g_main_tid.store(syscall(SYS_gettid), std::memory_order_relaxed);
+    if (!g_core_ready.load()) return;
+    g_tick_count.fetch_add(1, std::memory_order_relaxed);
+
+    // 周期动作消费与定时任务
+    for (int guard = 0; guard < 32; guard++) {
+        int a = pop_action();
+        if (!a) break;
+        if (!dispatch_queued_action_main(a)) exec_button(a);
     }
 
     static long long lastEspBuild = 0, lastAok = 0, lastExp = 0, lastGren = 0, lastAutoFire = 0, lastZhScan = 0;
@@ -3326,7 +3538,7 @@ static void h_EventSystemUpdate(void* self, const void* m) {
     tick_beauty_gfx_main();
 
     if (g_mode == 2 && g_scav_auto.load() && t - g_last_scav_fire >= 220) {
-        g_last_scav_fire = t; scav_fire_once();
+        g_last_scav_fire = t; scav_fire_once(true); // 自动连击走节流，不与 scav_tick 节奏叠加
     }
     if (g_mode == 2) scav_tick();
 #if ENABLE_ZH
@@ -3454,9 +3666,11 @@ static std::string compute_target_label() {
                 for (auto& e : g_scav_roster_snap) {
                     if (e.netId == selNid) {
                         char nb[128];
-                        snprintf(nb, sizeof(nb), "%s#%u HP:%d", e.name.c_str(), e.netId, e.hp);
+                        if (e.suspectedLock && e.hp <= 0) snprintf(nb, sizeof(nb), "%s#%u %s", e.name.c_str(), e.netId, MENU_ZH ? "HP:假死/锁血" : "HP:fake");
+                        else snprintf(nb, sizeof(nb), "%s#%u HP:%d", e.name.c_str(), e.netId, e.hp);
                         out += nb;
-                        if (e.jobState & 2) out += (MENU_ZH ? " 强压" : " LOCK");
+                        if (e.jobState & 2) out += (MENU_ZH ? " 推炸" : " BOOM");
+                        else if (e.suspectedLock) out += (MENU_ZH ? " 锁血?" : " LOCK?");
                         found = true;
                         break;
                     }
@@ -3477,10 +3691,8 @@ static std::string compute_target_label() {
                 name = g_scav_target_names[idx].first;
             }
             pthread_mutex_unlock(&g_esp_mtx);
-            pthread_mutex_lock(&g_scav_lk_mtx);
-            int lc = g_scav_lock_count;
-            pthread_mutex_unlock(&g_scav_lk_mtx);
-            if (lc > 0) name += (MENU_ZH ? " [强压中]" : " [PRESS]");
+            int lc = g_scav_boom_active_cnt.load(std::memory_order_relaxed);
+            if (lc > 0) name += (MENU_ZH ? " [推炸中]" : " [BOOM]");
             return std::string(MENU_ZH ? "目标: " : "Target: ") + name;
         } else if (scope == 1) {
             return MENU_ZH ? "范围: 全体敌人" : "Scope: All Enemies";
@@ -3562,7 +3774,7 @@ extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeFillRoster(JNIE
         rbuf[b + 6] = (float)e.selected;
         rbuf[b + 7] = (float)e.jobState;
         rbuf[b + 8] = e.dy;
-        rbuf[b + 9] = 0.0f;
+        rbuf[b + 9] = (float)e.suspectedLock;
         lbls.push_back(e.name);
     }
     pthread_mutex_unlock(&g_esp_mtx);
@@ -3676,6 +3888,36 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetAutoLabel
     if (MENU_ZH) s = a ? "连击:开" : "连击:关";
     else s = a ? "Auto:ON" : "Auto:OFF";
     return env->NewStringUTF(s);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBlastLabel(JNIEnv* env, jclass) {
+    bool full = (g_scav_blast_mode.load() == 1);
+    const char* s;
+    if (MENU_ZH) s = full ? "模式:全程爆破" : "模式:智能推炸";
+    else s = full ? "Mode:Blast" : "Mode:Smart";
+    return env->NewStringUTF(s);
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBoomNowLabel(JNIEnv* env, jclass) {
+    bool running = g_scav_manual_boom_cnt.load(std::memory_order_relaxed) > 0;
+    const char* s;
+    if (MENU_ZH) s = running ? "推炸中(再点停)" : "推加炸";
+    else s = running ? "BOOM(STOP)" : "BOOM PUSH";
+    return env->NewStringUTF(s);
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeGetBlastMode(JNIEnv*, jclass) {
+    return (jint)g_scav_blast_mode.load();
+}
+extern "C" JNIEXPORT void JNICALL Java_com_gnsj_GnsjBridge_nativeSetBlastMode(JNIEnv*, jclass, jint m) {
+    g_scav_blast_mode.store(m == 1 ? 1 : 0);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeIsManualBoomOn(JNIEnv*, jclass) {
+    return g_scav_manual_boom_cnt.load(std::memory_order_relaxed) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jint JNICALL Java_com_gnsj_GnsjBridge_nativeToggleBlastMode(JNIEnv*, jclass) {
+    // 纯原子整数翻转，不触碰任何 Unity/IL2CPP 对象，UI 线程直接调用安全
+    int nv = (g_scav_blast_mode.load() == 1) ? 0 : 1;
+    g_scav_blast_mode.store(nv);
+    return (jint)nv;
 }
 
 // ---------------- 线程：等 il2cpp 后挂 EventSystem.Update 引导 hook ----------------

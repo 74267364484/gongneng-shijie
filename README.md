@@ -5,6 +5,57 @@
 - 包名 `com.gnsj.scavskin`，label `清道夫美化版`，所有 Provider authorities 前缀 `com.gnsj.scavskin.*`；`versionName="0.7.6"`、`versionCode=106`，证书与 `com.gnsj.scavzh` 相同但数据目录完全独立，可并排安装。
 - native 编译参数：`MODE_SCAV=1 MENU_ZH=1 ENABLE_ZH=1 BEAUTY_GFX=1`（普通包 `BEAUTY_GFX=0`，代码在 `#if BEAUTY_GFX` 内完全隔离）。
 
+## v1.0.7 更新（2027-01-01）：清道夫双模式 + 疑似锁血自动/手动「推加炸」（废除旧强压）
+
+本次只更新三个清道夫包：`scav_zh`（`com.gnsj.scavzh` 清道夫汉化）、`scav_en`（`com.gnsj.scav` 英文按钮）、`scav_beauty`（`com.gnsj.scavskin` 美化共存版，保留全部 CC0 美术资源与光影按钮）。菜单汉化继续沿用 v1.0.5。
+
+- `versionName="0.7.6"`（联机匹配要求不变）、`versionCode=107`、签名证书与旧版一致（同包名可直接覆盖升级；美化版仍为独立包名可共存）。
+
+### 1. 为什么废除旧「强压」（反汇编实锤）
+- 旧强压交替发 `dmgType=0` 与 `dmgType=1`（子弹 `GotHitFrom`）包，二者**都必须先通过目标客户端的 `ClientKillLogics`** 才会扣血或产生受击反馈。而大家勾的「无敌」正是在这一层拦截伤害——开无敌时两个包一起被拦，逻辑上自相矛盾。
+- 更关键的实测「打不死」根因：`CmdDamageEntities` 服务端只原样转发 `RpcDamageEntities`，伤害在**每个客户端本地结算**。纯清道夫客户端无 `h_CKL` 拦截，发出的 `dmgType=0` 会在**我们自己手机本地**把目标镜像 `health(+0x80)` 扣成负数，下一帧本地 `Update` 把 `dead(+0x88)` 置 1 并触发 `Death()` 把 `respawnTimer(+0x7c)` 设为 `8.0`。
+  - 远端玩家的 `respawnTimer` **只在 `isLocalPlayer` 分支递减**，`dead(+0x88)` **只在服务器下发 `RpcRespawn` 时由 `Respawn` 协程清 0**。
+  - 对方开无敌本人没死 → 不会请求重生 → 服务器不发 `RpcRespawn` → 我们本地镜像一直卡在 `dead=1 / respT≈8`，而旧 `scav_tick` 看到 `respT > 0.05` 就误判「已死亡进入重生」清任务停火！
+  - 旧判据还有 `movedDist > 4m` 累计位移阈值：正常跑步 0.9 秒即可超过 4 米，导致正常跑动者和飞行者被误判成锁血。
+
+### 2. 双模式 + 智能/手动推加炸
+- **手动双模式切换按钮（SP 文件 `gnsj_scav_modes` 键 `blast_mode` 持久化记忆）**：
+  - `模式:智能推炸`（模式 0，默认，按钮蓝青）：平时只发 `dmgType=0`（伤害 255，`_data=""`）纯伤害，**不爆炸不挖坑**；只要检测到目标疑似锁血就自动对该目标开启「推加炸」。
+  - `模式:全程爆破`（模式 1，按钮橙红）：抹杀时直接持续使用老方法推加炸，不等锁血判定。
+- **手动「推加炸」橙色按钮（紧邻模式切换钮）**：
+  - 立即对当前勾选目标（优先 `g_scav_sel_netid`，未勾选则按 `scope`/`target_idx`）开启 **8 秒推加炸窗口**；**再点一次立即停止全部手动推炸**（按钮文字同步变为「推炸中(再点停)」/「BOOM(STOP)」）。
+  - UI 线程只调 `nativeScavAction(8)` → `push_action(9008)` → Unity 主线程 `manual_scav_boom_main()` 执行；绝不跨线程调 Unity/IL2CPP API。
+- **推加炸包原语（`send_scav_boom_packet`，恢复老方法 `dmgType=5` 核心）**：
+  - 调用 `CmdDamageEntities(dmgType=5, weaponID=0, dmg=0, _target=0, isNPC=0, data="<x, y, z>\nPlayer<netId>:99999\n")`。
+  - `PlayersManager` 底层字典 key 已核实为 `"Player"+netId`（`GetPlayerById` 同样拼接 `"Player"+netId` 查询，`RegisterPlayer` 以此注册），因此按 `Player<netId>` 点名**全局唯一、不重名、严格只点该 netId**；伤害为 int `99999`（不受 byte 255 上限），`_target=0` 使 `issuedPlayer=null` 走无攻击者分支跳过友伤检查。
+  - `HandleDamageRPC` 在 `dmgType=5` 分支循环后**独立调用 `GameUtility.CreateExplosion`** 产生真实爆炸冲击波物理推力——**不经过 `ClientKillLogics`**，即便对方无敌把扣血全拦，爆炸推力照样把锁血者炸飞、炸停、打断飞行与炸图。
+  - 推加炸发包间隔 **420ms**，首行坐标每次取目标**实时位置** `obj_pos(target)`，移动/飞行目标也能追着炸。
+- **疑似锁血判定（5 条铁证，全部围绕血量/死亡状态，彻底删除 `movedDist` 位移判据）**：
+  1. **本地假死移动**：本地 `dead=1` 持续 0.3s 后累计水平位移 `> 1.0m`（纯伤害无推力，真尸体不会自己走 1m）；
+  2. **卡死不重生**：本地 `dead=1` 持续超过 **11.5s**（正常约 8s + 3.5s 延迟余量）未收到 `RpcRespawn`；
+  3. **超速回血复活**：`dead` 1→0 时距本轮首次 `dead=1` 不足 **4.5s** 且 `hp>20`（未经历正常 8 秒躺尸周期）；
+  4. **无死亡标志血量正负回弹**：`dead=0` 下 `prevHp<=0` 到 `hp>0` 且间隔 <1.5s 的异常回弹累计 `>=2` 次；
+  5. **高伤满血不掉**：纯伤害发出 `>=14` 发（≥255 伤害/发）、持续 `>=1.8s`，从未进入 `dead` 且 `>=90%` 采样点 `hp>=85`。
+  - **自动推加炸窗口**：触发后持续 **6s**（用户手动再点抹杀可续期 `+6s`）；开着「连击」时自动推炸窗口到期会退回纯伤害重新探测；关「连击」通过 `forceStopMs` 硬截止时间 **200ms 内无条件清空全部任务**（含 `wasDead` 观察期任务）。
+- **真死判定与绝不误伤**：
+  - 目标本地 `dead=1` 但躺地不动（无位移）视为正常死亡躺尸期：纯伤害暂停补刀观察，不判锁血、不推炸，等待服务器 `RpcRespawn`。
+  - 一旦 `dead` 由 1 变 0 且本轮躺尸时长 `>=4.5s`：确认目标**真正走完正常死亡重生**，本轮抹杀任务**立即收工清除**（开「连击」时由外层连击决定是否打新一轮）。
+  - 勾选了具体 `netId` 时，找人与发包严格锁定该 `netId`（含其本地假死状态），目标离场找不到则宁停火也绝不回退打别人；切勾别人立即清除其他人的任务。
+  - 手动点大红「抹杀」立即补一发响应，外层自动连击循环 `scav_fire_once(true)` 走节流避免与 `scav_tick` 双包叠加。
+- **HP/ID 表显示升级**：
+  - 行状态位 `jobState bit1` 改为「推加炸中」，`rbuf[b+9]` 传 `suspectedLock` 标志。
+  - 第二行标签优先显示真实战斗状态：`推炸`（橙红）/ `打击`（黄）/ `锁血?`（橙）/ `已选`（金），可组合为 `推炸·已选` 等，不再被「已选」遮住正在推炸的状态。
+  - 假死锁血目标即使本地 `hp<=0 / dead=1`，也显示橙色 `假死锁血` 与橙色血条而**不再误导显示「阵亡」**。
+- **顺带修复「随机假ID」悬浮钮死分支**：原队列分发条件 `a >= 9001 && a <= 9004` 导致 `nativeScavAction(5)` 压入的 `9005` 落到不认识的 `exec_button(9005)` 空转。现抽出 `dispatch_queued_action_main(int a)`，放行 `9001..9005` 并单独处理 `9008`（手动推加炸），离线测试直接端到端验证分发。
+
+### 3. 已知副作用如实说明
+- 推加炸使用的是游戏原生 `dmgType=5` 分支，每个客户端本地都会在落点执行 `CreateExplosion`（爆炸特效+物理推力）和 `TerrainManager.DeformTerrain`（地形坑）以及地形坑同步字符串记录。由于包在所有客户端本地执行，**无法仅靠改包格式实现“别人手机只挨炸不挖坑”**。因此平时用默认「智能推炸」模式可保持纯伤害零挖坑，只有锁血目标触发或手动点「推加炸」时才产生局部爆破；爆炸物理推力在爆点附近对周围刚体也有推开作用（单体行内点名伤害严格只算勾选 `netId`）。
+
+### 4. 离线验证（qemu-aarch64 + 真 `libil2cpp.so`）
+- 五配置全部 **0 失败**：菜单英文 `111/111`、菜单汉化 `119/119`、清道夫英文按钮 `105/105`、清道夫汉化 `113/113`、清道夫美化版 `115/115`。
+- 清道夫版 `g_hook_ok` 仍为 `ENABLE_ZH ? 6 : 5`、`g_hook_fail=0`（**0 新增 Dobby hook**），0 透视方框。
+- 测试覆盖：本地假死移动自动推炸且先于推炸只发纯伤害、推炸包格式与唯一 `netId` 点名、旧 `t=1` 包为 0、正常死亡躺尸不误判与真重生停火、跑步 30m 掉血不误判、关连击 200ms 硬清理、双模式切换与立即爆破、手动推炸 9008 队列端到端与 toggle 停止、9005 死分支修复、中英文按钮文案 JNI、HP/ID 表 `suspectedLock`/`jobState` 快照。
+
 ## 美术替换与管线
 - **`beauty/patch_assets.py`**：基于 UnityPy 从干净 `data.unity3d` 读取并生成 `gnsj/beauty_dist/data.unity3d`。
   - 使用 `lz4hc` 并修复 UnityPy `chunk_based_compress` 累计长度比较的官方 bug（否则第二块后全部退化为未压缩）。
