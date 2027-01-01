@@ -51,3 +51,9 @@
    - Poly Haven (CC0-1.0): bolt_action_rifle_7_62 4K Diffuse/NormalGL/ARM；kloofendal_48d_partly_cloudy_puresky 4K HDRI
    - mint.gg (CC0-1.0): World War II Soldier / Soldier in Gas Mask (2K diffuse/normal/orm, 14.6k/16.1k 顶点仿真士兵模型)
    - 程序化: 仿真士兵按身体 6 部位挂接 Mixamo 22 骨骼、4K PBR 织物/装甲细节叠加、战术 HUD 配色
+
+7. 1.0.7.rc2 说明（沿用并优化 1.0.7.rc1 的 CC0 美术资产）：
+   - 全部美术素材版权归属同上（Poly Haven CC0-1.0、ambientCG CC0-1.0、mint.gg CC0-1.0: World War II Soldier / Soldier in Gas Mask）。
+   - rc2 将贴图按移动端显存安全预算重制：天空 2K、主体/装甲/建筑/枪械贴图 1K、法线多为 512、士兵 diffuse 1K / 法线 512，开启 mip 并将 aniso 设为 4。
+   - 修复 rc1 注入士兵部件的骨骼父子层级不一致问题（严格在各自 USA / GER 骨架子树内一对一挂接 Mixamo 骨骼，并修正 Layer 为 Body(14)）。
+   - 所有素材均为 CC0-1.0，不含任何商业游戏解包资源。

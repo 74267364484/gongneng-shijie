@@ -35,6 +35,9 @@
 #ifndef HQ_RC1
 #define HQ_RC1 0
 #endif
+#ifndef HQ_RC2
+#define HQ_RC2 0
+#endif
 
 #ifndef MODE_SCAV
 #define MODE_SCAV 0
@@ -2273,6 +2276,10 @@ static void apply_beauty_gfx_state_main(bool force) {
     if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(16, M_qs_set_aniso.mi);
     if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(150.0f, M_qs_set_sdist.mi);
     if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(2, M_qs_set_sres.mi);
+#elif HQ_RC2
+    if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(4, M_qs_set_aniso.mi);
+    if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(90.0f, M_qs_set_sdist.mi);
+    if (M_qs_set_sres.ptr) ((void (*)(int, const void*))M_qs_set_sres.ptr)(2, M_qs_set_sres.mi);
 #else
     if (M_qs_set_aniso.ptr) ((void (*)(int, const void*))M_qs_set_aniso.ptr)(2, M_qs_set_aniso.mi);
     if (M_qs_set_sdist.ptr) ((void (*)(float, const void*))M_qs_set_sdist.ptr)(95.0f, M_qs_set_sdist.mi);
@@ -3820,6 +3827,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_gnsj_GnsjBridge_nativeBeautySuppo
 extern "C" JNIEXPORT jstring JNICALL Java_com_gnsj_GnsjBridge_nativeGetBeautyLabel(JNIEnv* env, jclass) {
 #if HQ_RC1
     return env->NewStringUTF(MENU_ZH ? "写实光影: 开/关" : "4K GFX: ON/OFF");
+#elif HQ_RC2
+    return env->NewStringUTF(MENU_ZH ? "写实光影RC2: 开/关" : "HQ RC2 GFX: ON/OFF");
 #else
     return env->NewStringUTF(MENU_ZH ? "光影美化: 开/关" : "Beauty GFX");
 #endif
