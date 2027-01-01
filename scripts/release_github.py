@@ -64,13 +64,17 @@ def sync_code_and_push():
     if st.returncode != 0:
         subprocess.check_call(['git', '-C', REPO, 'commit', '-m',
             'feat(v1.0.7.rc2): 移动端安全写实PBR(显存降至约1/3)+修复仿真士兵骨骼父子互逆孤儿节点与Layer裁剪+纯原版无注入美化包'])
-    # pull --rebase if remote advanced, else push with http.extraHeader (never stored in config)
-    extra = f'http.extraHeader=Authorization: Bearer {TOK}'
-    subprocess.run(['git', '-C', REPO, '-c', extra, 'fetch', 'origin', 'main'], check=True, capture_output=True)
+    # pull --rebase if remote advanced, else push with Basic extraHeader (never stored in config or remote URL)
+    import base64 as _b64
+    b64 = _b64.b64encode(f'x-access-token:{TOK}'.encode()).decode()
+    extra = f'http.extraHeader=Authorization: Basic {b64}'
+    f_r = subprocess.run(['git', '-C', REPO, '-c', 'credential.helper=', '-c', extra, 'fetch', 'origin', 'main'], capture_output=True, text=True)
+    if f_r.returncode != 0:
+        raise RuntimeError('git fetch failed: ' + f_r.stderr.replace(TOK, '***').replace(b64, '***')[-300:])
     subprocess.run(['git', '-C', REPO, 'rebase', 'origin/main'], check=True, capture_output=True)
-    p = subprocess.run(['git', '-C', REPO, '-c', extra, 'push', 'origin', 'HEAD:main'], capture_output=True, text=True)
+    p = subprocess.run(['git', '-C', REPO, '-c', 'credential.helper=', '-c', extra, 'push', 'origin', 'HEAD:main'], capture_output=True, text=True)
     if p.returncode != 0:
-        print('git push failed:', p.stderr[-500:])
+        print('git push failed:', p.stderr.replace(TOK, '***').replace(b64, '***')[-500:])
         raise SystemExit(2)
     sha = subprocess.check_output(['git', '-C', REPO, 'rev-parse', 'HEAD'], text=True).strip()
     print('Pushed commit to main:', sha, flush=True)
