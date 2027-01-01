@@ -1,59 +1,32 @@
-清道夫美化版 (com.gnsj.scavskin) - 第三方开源美术资源与许可证说明
-================================================================
-本包基于用户自用的功能世界清道夫 v1.0.6 (Polyfield 0.7.6, Unity 2022.3.62f3)，
-仅替换/增强本地客户端美术显示资源（贴图、法线、材质、手持武器/手榴弹视觉模型、天空全景、
-本地光照阴影画质设置），不修改网络同步、碰撞体、弹道、伤害或任何联机判定，纯抹杀功能保持 0 新增玩法 hook。
+Polyfield v1.0.8 全写实军事统一美化 — 第三方素材来源与许可证
+======================================================================
+本包所有引入的美术素材均来自 GitHub 上的开源仓库（MIT / CC0），未使用商业游戏解包资源。
 
-所有引入的第三方美术素材均来自 GitHub 上明确以 CC0 (Creative Commons Zero 1.0) 发布的仓库，
-未使用任何商业游戏（CS / 使命召唤 / 战地 / 和平精英等）解包或盗提取资源。
-感谢以下原作者与 GitHub 镜像整理者：
+1. 仿真士兵模型与原生蒙皮权重（人物替换，MIT 许可证）
+   - 模型 Soldier.gltf / Soldier.bin 与贴图 Soldier_Body_diffuse.png、Soldier_head_diffuse.png、Soldier_Body_normal.png
+   - GitHub 仓库：aleksandrturlak/Pengine-2.0（MIT License）
+     路径：SandBox/Examples/Soldier/Assets/
+   - 改造：原作者 Mixamo 骨骼蒙皮权重按骨骼名映射到游戏 22 根 mixamorig 骨骼，绑定姿势重定向到游戏 A-pose；
+     材质使用游戏原生角色 Shader（Custom/Diffuse/Diffuse-Bumped）与真实 UV 切线；
+     作训服贴图重配色为美军橄榄绿 / 德军 Feldgrau 原野灰两套色调以区分阵营（面部/手部皮肤贴图保持原样）。
 
-1. Poly Haven (https://polyhaven.com) —— 所有资源 CC0 1.0
-   GitHub 镜像仓库 (zuujis-cc0, CC0-1.0, 含 MANIFEST.tsv 与校验脚本):
-   - zuujis-cc0/polyhaven-models-weapons:
-     * bolt_action_rifle_7_62 (栓动步枪 1K glTF + PBR 贴图)
-     * service_pistol (手枪 1K glTF + PBR 贴图)
-     * stick_grenade (木柄手榴弹 1K glTF + PBR 贴图)
-   - zuujis-cc0/polyhaven-hdris-pure-skies:
-     * kloofendal_48d_partly_cloudy_puresky (清晨多云蓝天 HDRI)
-     * qwantani_sunrise_puresky (日出 HDRI)
-     * kloofendal_overcast_puresky (午后阴天 HDRI)
-     （转换为 2048x1024 LDR ETC 全景图用于替换原版三张天空贴图）
+2. 场景 PBR 材质贴图与法线（CC0 1.0）
+   - ambientCG (https://ambientcg.com) 全部 CC0-1.0
+   - 经 GitHub 镜像仓库直接获取 1K-JPG 源贴图：github.com/zuujis-cc0/ambientcg-materials-* 
+     使用 ID 示例：Ground013, Ground007, Ground001, Grass003, Grass004, Concrete012, Concrete034,
+     Bricks002, Bricks007, Bricks014, Rock001, Rock030, Planks015, Wood007, Bark007, RoofingTiles013D,
+     Metal032, Metal025, MetalPlates001, Fabric013 等（Color 与 NormalGL）。
 
-2. ambientCG (https://ambientcg.com) —— 所有材质贴图 CC0 1.0
-   GitHub 镜像仓库 (zuujis-cc0/ambientcg-materials-*, CC0-1.0):
-   Wood007, Metal016, Metal011, Metal025, MetalPlates001, Fabric013, Fabric021,
-   Grass003, Ground007, Gravel012, Snow007A, Rock001, Concrete012, Planks015,
-   WoodSiding010, WoodSiding012, RoofingTiles013D, Rust006, Bark007 等
-   的 Color 与 NormalGL 贴图（用于地形、军服布料、沙袋、砖木、金属表面及法线细节精修）。
+3. 天空 HDRI（CC0 1.0）
+   - Poly Haven (https://polyhaven.com) 全部 CC0-1.0
+   - 经 GitHub 镜像仓库直接获取：github.com/zuujis-cc0/polyhaven-hdris-pure-skies
+     kloofendal_48d_partly_cloudy_puresky / qwantani_sunrise_puresky / kloofendal_overcast_puresky（2K HDRI 经 ACES 转换）
 
-3. Quaternius (https://quaternius.com) —— CC0 1.0
-   GitHub 仓库: zuujis-cc0/opengameart-quaternius-3d-art (CC0-1.0，源 OpenGameArt CC0 条目)
-   使用包:
-   - Ultimate Gun Pack (AssaultRifle_2, AssaultRifle_3, SubmachineGun_2, SubmachineGun_4, SubmachineGun_5, Pistol_2 等 OBJ)
-   - GunPack Vol.1 (RocketLauncher.obj)
-   - FPS Pack (Rifle.obj, SniperRifle.obj)
+4. 原生 UI 底框皮肤（CC0 1.0）
+   - Kenney UI Pack (CC0-1.0)，GitHub 仓库：lpfd/kenney-uipack
+     使用 Grey/Default/panel_grey_bolts_dark.png 与 Grey/Default/button_rectangle_flat.png 面板底框，
+     仅调成暗炭军事色调并保留原贴图 Alpha 形状（九宫格安全，不在图标或缩略图上额外叠加边框）。
 
-4. OpenGameArt 上以 CC0 发布的具体条目 (经 GitHub 镜像 zuujis-cc0 收录，仓库 README 明确 CC0):
-   - low-poly-weapon-pack (来源仓库 zuujis-cc0/opengameart-3d-art-2): sniper.obj
-   - low-poly-guns-0 / pack_de_armas_3d_0 (来源仓库 zuujis-cc0/opengameart-3d-art-10):
-     kar98k.obj, STG-44.obj, RPG-7.obj
-   - Soviet_Assault_Rifle (来源仓库 zuujis-cc0/opengameart-3d-art-18): Soviet_Assault_Rifle.obj
-   - mk2-grenade (来源仓库 zuujis-cc0/opengameart-3d-art-5): mk2_grenade.glb
-
-5. 程序化生成内容（本项目原创）:
-   - 军服布料织纹法线、从图集亮度生成的切线凹凸法线、坦克迷彩重配色图案等。
-
-6. 1.0.7.rc1 追加 CC0 4K/8K 写实素材：
-   - ambientCG (CC0-1.0): Metal025, Metal032, MetalPlates001, Metal016, Fabric013, Fabric021, Fabric030,
-     Wood066, Wood028, Planks015, Concrete012, Concrete034, Bricks087, Ground007, Ground037, Rock030,
-     Gravel012, Bark007, Rust006, RoofingTiles013D 等 4K-JPG 全套 Color/NormalGL/Roughness/Metalness/AO/Displacement
-   - Poly Haven (CC0-1.0): bolt_action_rifle_7_62 4K Diffuse/NormalGL/ARM；kloofendal_48d_partly_cloudy_puresky 4K HDRI
-   - mint.gg (CC0-1.0): World War II Soldier / Soldier in Gas Mask (2K diffuse/normal/orm, 14.6k/16.1k 顶点仿真士兵模型)
-   - 程序化: 仿真士兵按身体 6 部位挂接 Mixamo 22 骨骼、4K PBR 织物/装甲细节叠加、战术 HUD 配色
-
-7. 1.0.7.rc2 说明（沿用并优化 1.0.7.rc1 的 CC0 美术资产）：
-   - 全部美术素材版权归属同上（Poly Haven CC0-1.0、ambientCG CC0-1.0、mint.gg CC0-1.0: World War II Soldier / Soldier in Gas Mask）。
-   - rc2 将贴图按移动端显存安全预算重制：天空 2K、主体/装甲/建筑/枪械贴图 1K、法线多为 512、士兵 diffuse 1K / 法线 512，开启 mip 并将 aniso 设为 4。
-   - 修复 rc1 注入士兵部件的骨骼父子层级不一致问题（严格在各自 USA / GER 骨架子树内一对一挂接 Mixamo 骨骼，并修正 Layer 为 Body(14)）。
-   - 所有素材均为 CC0-1.0，不含任何商业游戏解包资源。
+5. 不包含的内容
+   - 纯原版美化包（com.polyfield.hq108）基于官方 Google Play Polyfield 0.7.6（com.MA.Polyfield）解包合并官方 arm64 库制作，
+     不含任何 GnsjBridge / uk.lgl / libLITEAPKS.COM.so 或任何菜单、清道夫技能、悬浮 UI。
