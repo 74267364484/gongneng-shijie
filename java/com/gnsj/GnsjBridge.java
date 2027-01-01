@@ -166,7 +166,7 @@ public class GnsjBridge {
         private long rLastFetch = 0L;
         private boolean rosterOpen = false;
         private int rPage = 0;
-        private int rK = 3;
+        private int rK = 6;
         private float rRowsTop = 0f, rRowsBottom = 0f;
         private float rowDownX = -1f, rowDownY = -1f;
         private final RectF rRosterBg = new RectF();
@@ -184,8 +184,6 @@ public class GnsjBridge {
         private final RectF rFoldBtn = new RectF();
         private final RectF rWinBg = new RectF();
         private boolean foldExpanded = false;
-        private float rRowStride = 28f;
-        private float rRowH = 26f;
 
         public OverlayView(Context ctx, int m) {
             super(ctx);
@@ -229,11 +227,10 @@ public class GnsjBridge {
             updateRects();
         }
 
-        private void clearRosterSubRects() {
-            rSelfBox.set(0, 0, 0, 0); rClearSel.set(0, 0, 0, 0);
-            rPagePrev.set(0, 0, 0, 0); rPageNext.set(0, 0, 0, 0); rPageInfo.set(0, 0, 0, 0);
-            for (int i = 0; i < rRowRects.length; i++) rRowRects[i].set(0, 0, 0, 0);
-            rRowsTop = 0f; rRowsBottom = 0f;
+        private void clearLeftButtons() {
+            rTitle.set(0, 0, 0, 0); rTarget.set(0, 0, 0, 0); rMode.set(0, 0, 0, 0); rAuto.set(0, 0, 0, 0);
+            rDevRnd.set(0, 0, 0, 0); rDevCus.set(0, 0, 0, 0); rRefresh.set(0, 0, 0, 0); rBeauty.set(0, 0, 0, 0);
+            rBlastMode.set(0, 0, 0, 0); rBoomNow.set(0, 0, 0, 0);
         }
 
         private void updateRects() {
@@ -250,72 +247,82 @@ public class GnsjBridge {
                 float wPx = getWidth();
                 float right = (wPx > 0 ? wPx : 1080 * dp) - 12 * dp;
                 rRefresh.set(right - 120 * dp, 40 * dp, right, 68 * dp);
-                rFoldBtn.set(0, 0, 0, 0); rWinBg.set(0, 0, 0, 0); rRosterBg.set(0, 0, 0, 0);
-                rRosterHdr.set(0, 0, 0, 0);
-                clearRosterSubRects();
+                rFoldBtn.set(0, 0, 0, 0); rWinBg.set(0, 0, 0, 0);
                 return;
             }
-            // Plain scavenger fixed compact floating window on the left.
-            // Never moves, never auto-collapses; only title bar toggles main fold.
-            float L = 10f * dp, T = 44f * dp, R = 218f * dp;
-            float c1L = 15f * dp, c1R = 111f * dp, c2L = 117f * dp, c2R = 213f * dp;
-            rFoldBtn.set(L, T, R, T + 29f * dp);
-            rWinBg.set(L, T, R, T + 29f * dp);
-            rRosterBg.set(0, 0, 0, 0);
-            rBeauty.set(0, 0, 0, 0);
-            rTitle.set(0, 0, 0, 0); rTarget.set(0, 0, 0, 0); rMode.set(0, 0, 0, 0); rAuto.set(0, 0, 0, 0);
-            rDevRnd.set(0, 0, 0, 0); rDevCus.set(0, 0, 0, 0); rRefresh.set(0, 0, 0, 0);
-            rBlastMode.set(0, 0, 0, 0); rBoomNow.set(0, 0, 0, 0); rRosterHdr.set(0, 0, 0, 0);
-            clearRosterSubRects();
-            rK = 3; rRowStride = 28f * dp; rRowH = 26f * dp;
-            if (!foldExpanded) return;
-
-            rTitle.set(c1L, T + 33f * dp, c1R, T + 61f * dp);
-            rTarget.set(c2L, T + 33f * dp, c2R, T + 61f * dp);
-            rMode.set(c1L, T + 64f * dp, c1R, T + 88f * dp);
-            rAuto.set(c2L, T + 64f * dp, c2R, T + 88f * dp);
-            rBlastMode.set(c1L, T + 91f * dp, c1R, T + 115f * dp);
-            rBoomNow.set(c2L, T + 91f * dp, c2R, T + 115f * dp);
-            rDevRnd.set(c1L, T + 118f * dp, c1R, T + 142f * dp);
-            rDevCus.set(c2L, T + 118f * dp, c2R, T + 142f * dp);
-            rRefresh.set(c1L, T + 145f * dp, c1R, T + 169f * dp);
-            rRosterHdr.set(c2L, T + 145f * dp, c2R, T + 169f * dp);
-            if (!rosterOpen) {
-                rWinBg.set(L, T, R, T + 173f * dp);
-                return;
-            }
-
-            float hPx = getHeight();
-            if (hPx <= 0) hPx = 393f * dp;
-            rSelfBox.set(c1L, T + 172f * dp, c1R, T + 194f * dp);
-            rClearSel.set(c2L, T + 172f * dp, c2R, T + 194f * dp);
-            rRowsTop = T + 197f * dp;
-            float rowH = 26f * dp, rowStride = 28f * dp, footH = 22f * dp;
-            rRowH = rowH; rRowStride = rowStride;
-            float maxBottom = hPx - 5f * dp;
-            float afterRows = 3f * dp + footH + 4f * dp;
-            float avail = (maxBottom - afterRows) - rRowsTop - rowH;
-            int k = (int) Math.floor(avail / rowStride) + 1;
-            if (k < 1) k = 1;
-            if (k > 4) k = 4;
-            rK = k;
-            for (int i = 0; i < rRowRects.length; i++) {
-                if (i < k) {
-                    float ry = rRowsTop + i * rowStride;
-                    rRowRects[i].set(c1L, ry, c2R, ry + rowH);
-                } else {
-                    rRowRects[i].set(0, 0, 0, 0);
+            // Left floating window: fixed position on the left, exact old option rows, compact size.
+            // Outer width 196dp, expanded height 199dp (old left block was 228x209dp without any title bar).
+            float L = 10f * dp, T = 44f * dp, R = 206f * dp;
+            float c1L = 15f * dp, c1R = 105f * dp, c2L = 111f * dp, c2R = 201f * dp;
+            rFoldBtn.set(L, T, R, T + 25f * dp);
+            rWinBg.set(L, T, R, T + 25f * dp);
+            clearLeftButtons();
+            if (foldExpanded) {
+                rWinBg.set(L, T, R, T + 199f * dp);
+                rTitle.set(c1L, T + 28f * dp, c1L + 100f * dp, T + 60f * dp);
+                rTarget.set(c1L, T + 63f * dp, c2R, T + 87f * dp);
+                rMode.set(c1L, T + 90f * dp, c1R, T + 114f * dp);
+                rAuto.set(c2L, T + 90f * dp, c2R, T + 114f * dp);
+                rBlastMode.set(c1L, T + 117f * dp, c1R, T + 141f * dp);
+                rBoomNow.set(c2L, T + 117f * dp, c2R, T + 141f * dp);
+                rDevRnd.set(c1L, T + 144f * dp, c1R, T + 168f * dp);
+                rDevCus.set(c2L, T + 144f * dp, c2R, T + 168f * dp);
+                rRefresh.set(c1L, T + 171f * dp, c2R, T + 195f * dp);
+                if (isBeautySupported()) {
+                    rBeauty.set(0, 0, 0, 0);
                 }
             }
-            float rowsBottom = rRowsTop + (k - 1) * rowStride + rowH;
+            // Top-right HP/ID switch & roster: original independent panel, untouched layout.
+            layoutRoster();
+        }
+
+        private void layoutRoster() {
+            float wPx = getWidth();
+            float hPx = getHeight();
+            if (wPx <= 0) wPx = 1080 * dp;
+            if (hPx <= 0) hPx = 393 * dp;
+            float panelW = 318f * dp;
+            float right = wPx - 10f * dp;
+            float left = right - panelW;
+            float top = 12f * dp;
+            rRosterHdr.set(left, top, right, top + 29f * dp);
+
+            if (!rosterOpen) {
+                rSelfBox.set(0, 0, 0, 0); rClearSel.set(0, 0, 0, 0);
+                rPagePrev.set(0, 0, 0, 0); rPageNext.set(0, 0, 0, 0); rPageInfo.set(0, 0, 0, 0);
+                for (int i = 0; i < rRowRects.length; i++) rRowRects[i].set(0, 0, 0, 0);
+                rRosterBg.set(left - 3 * dp, top - 3 * dp, right + 3 * dp, rRosterHdr.bottom + 3 * dp);
+                rRowsTop = 0f; rRowsBottom = 0f;
+                return;
+            }
+
+            float y = rRosterHdr.bottom + 4f * dp;
+            float subH = 24f * dp;
+            rSelfBox.set(left + 3 * dp, y, left + 152 * dp, y + subH);
+            rClearSel.set(right - 108 * dp, y, right - 3 * dp, y + subH);
+            y += subH + 4f * dp;
+            rRowsTop = y;
+
+            float rowH = 34f * dp, rowStride = 37f * dp;
+            float footH = 28f * dp;
+            float maxBottom = hPx - 8f * dp;
+            float availRowsH = maxBottom - footH - 5f * dp - rRowsTop;
+            int k = (int) Math.floor(availRowsH / rowStride);
+            if (k < 2) k = 2;
+            if (k > 6) k = 6;
+            rK = k;
+            for (int i = 0; i < rRowRects.length; i++) {
+                if (i < k) rRowRects[i].set(left + 3 * dp, y + i * rowStride, right - 3 * dp, y + i * rowStride + rowH);
+                else rRowRects[i].set(0, 0, 0, 0);
+            }
+            float rowsBottom = y + (k - 1) * rowStride + rowH;
             rRowsBottom = rowsBottom;
-            float fTop = rowsBottom + 3f * dp;
-            rPagePrev.set(c1L, fTop, c1L + 48f * dp, fTop + footH);
-            rPageInfo.set(c1L + 52f * dp, fTop, c2R - 52f * dp, fTop + footH);
-            rPageNext.set(c2R - 48f * dp, fTop, c2R, fTop + footH);
-            float winBottom = fTop + footH + 4f * dp;
-            if (winBottom > hPx - 4f * dp) winBottom = hPx - 4f * dp;
-            rWinBg.set(L, T, R, winBottom);
+            float fTop = rowsBottom + 5f * dp;
+            if (fTop + footH > maxBottom) fTop = maxBottom - footH;
+            rPagePrev.set(left + 3 * dp, fTop, left + 82 * dp, fTop + footH - 3 * dp);
+            rPageInfo.set(left + 85 * dp, fTop, right - 85 * dp, fTop + footH - 3 * dp);
+            rPageNext.set(right - 82 * dp, fTop, right - 3 * dp, fTop + footH - 3 * dp);
+            rRosterBg.set(left - 3 * dp, top - 3 * dp, right + 3 * dp, fTop + footH);
         }
 
         @Override
@@ -344,65 +351,84 @@ public class GnsjBridge {
                 return false;
             }
 
-            // Title bar: fixed position in every state, tap toggles expand/collapse.
+            // Left window thin title bar: fixed position, tap toggles expand/collapse in place.
             if (rFoldBtn.contains(x, y)) {
                 if (act == MotionEvent.ACTION_DOWN) {
                     foldExpanded = !foldExpanded;
-                    rowDownX = -1f; rowDownY = -1f;
                     updateRects();
                     postInvalidate();
                 }
                 return true;
             }
 
-            // Collapsed: only title bar is interactive, everything else goes straight to the game.
-            if (!foldExpanded) {
+            // Top-right HP/ID roster panel: original independent touch logic, verbatim.
+            if (rRosterBg.contains(x, y)) {
+                if (act == MotionEvent.ACTION_DOWN) {
+                    if (rRosterHdr.contains(x, y)) {
+                        rosterOpen = !rosterOpen;
+                        rowDownX = -1f; rowDownY = -1f;
+                        updateRects();
+                        return true;
+                    }
+                    if (!rosterOpen) return true;
+                    if (rClearSel.contains(x, y)) {
+                        try { nativeClearScavTarget(); } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    if (rPagePrev.contains(x, y)) {
+                        if (rPage > 0) rPage--;
+                        return true;
+                    }
+                    if (rPageNext.contains(x, y)) {
+                        if (rPage < totalPages() - 1) rPage++;
+                        return true;
+                    }
+                    if (rPageInfo.contains(x, y)) {
+                        jumpToSelectedPage();
+                        return true;
+                    }
+                    if (y >= rRowsTop && y <= rRowsBottom) {
+                        rowDownX = x; rowDownY = y;
+                        return true;
+                    }
+                    return true;
+                }
+                if (rowDownY >= 0f) {
+                    if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                        if (act == MotionEvent.ACTION_UP && rosterOpen) {
+                            float dx = x - rowDownX, dy = y - rowDownY;
+                            int pages = totalPages();
+                            if (Math.abs(dy) > 32f * dp && Math.abs(dy) > Math.abs(dx)) {
+                                if (dy < 0f && rPage < pages - 1) rPage++;
+                                else if (dy > 0f && rPage > 0) rPage--;
+                            } else if (Math.hypot(dx, dy) < 18f * dp) {
+                                int idx = (int) Math.floor((rowDownY - rRowsTop) / (37f * dp));
+                                int gi = rPage * Math.max(1, rK) + idx;
+                                if (idx >= 0 && idx < rK && gi >= 0 && gi < rCount) {
+                                    int nid = (int) rBuf[gi * R_STRIDE];
+                                    if (nid > 0) {
+                                        try { nativeSelectScavTarget(nid); } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                        }
+                        rowDownX = -1f; rowDownY = -1f;
+                    }
+                }
+                return true;
+            } else if (rowDownY >= 0f) {
                 rowDownX = -1f; rowDownY = -1f;
-                return false;
             }
 
-            // Expanded: any touch on the window card is consumed (never leaks to firing/joystick).
-            if (rWinBg.contains(x, y)) {
+            // Left floating window body: original button actions, never merges with roster.
+            if (foldExpanded && rWinBg.contains(x, y)) {
                 if (act == MotionEvent.ACTION_DOWN) {
-                    rowDownX = -1f; rowDownY = -1f;
                     try {
                         if (rRefresh.contains(x, y)) {
                             nativeOnlineRefresh();
                             android.widget.Toast.makeText(getContext(), "正在解封并刷新联机，无需进单机…", android.widget.Toast.LENGTH_SHORT).show();
                             postInvalidate();
                             return true;
-                        }
-                        if (rRosterHdr.contains(x, y)) {
-                            rosterOpen = !rosterOpen;
-                            updateRects();
-                            postInvalidate();
-                            return true;
-                        }
-                        if (rosterOpen) {
-                            if (rClearSel.contains(x, y)) {
-                                nativeClearScavTarget();
-                                postInvalidate();
-                                return true;
-                            }
-                            if (rPagePrev.contains(x, y)) {
-                                if (rPage > 0) rPage--;
-                                postInvalidate();
-                                return true;
-                            }
-                            if (rPageNext.contains(x, y)) {
-                                if (rPage < totalPages() - 1) rPage++;
-                                postInvalidate();
-                                return true;
-                            }
-                            if (rPageInfo.contains(x, y)) {
-                                jumpToSelectedPage();
-                                postInvalidate();
-                                return true;
-                            }
-                            if (y >= rRowsTop && y <= rRowsBottom) {
-                                rowDownX = x; rowDownY = y;
-                                return true;
-                            }
                         }
                         if (rTitle.contains(x, y)) { nativeScavAction(1); postInvalidate(); return true; }
                         if (rTarget.contains(x, y)) { nativeScavAction(2); postInvalidate(); return true; }
@@ -420,39 +446,12 @@ public class GnsjBridge {
                         if (rDevRnd.contains(x, y)) { nativeScavAction(5); postInvalidate(); persistDevCfg(getContext()); return true; }
                         if (rDevCus.contains(x, y)) { showCustomDevDialog(); return true; }
                     } catch (Throwable ignored) {}
-                    return true;
-                }
-                if (rowDownY >= 0f) {
-                    if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                        if (act == MotionEvent.ACTION_UP && rosterOpen) {
-                            float dx = x - rowDownX, dy = y - rowDownY;
-                            int pages = totalPages();
-                            if (Math.abs(dy) > 28f * dp && Math.abs(dy) > Math.abs(dx)) {
-                                if (dy < 0f && rPage < pages - 1) rPage++;
-                                else if (dy > 0f && rPage > 0) rPage--;
-                            } else if (Math.hypot(dx, dy) < 16f * dp) {
-                                int idx = (int) Math.floor((rowDownY - rRowsTop) / rRowStride);
-                                float localY = (rowDownY - rRowsTop) - idx * rRowStride;
-                                int gi = rPage * Math.max(1, rK) + idx;
-                                if (idx >= 0 && idx < rK && localY >= 0f && localY <= rRowH && gi >= 0 && gi < rCount) {
-                                    int nid = (int) rBuf[gi * R_STRIDE];
-                                    if (nid > 0) {
-                                        try { nativeSelectScavTarget(nid); } catch (Throwable ignored) {}
-                                    }
-                                }
-                            }
-                            postInvalidate();
-                        }
-                        rowDownX = -1f; rowDownY = -1f;
-                    }
                 }
                 return true;
             }
 
-            // Outside window: never auto-collapse, pass touch through to the game.
-            boolean hadRowDown = rowDownY >= 0f;
-            rowDownX = -1f; rowDownY = -1f;
-            return hadRowDown && act != MotionEvent.ACTION_DOWN;
+            // Anywhere else: pass straight through to the game, never auto-collapse.
+            return false;
         }
 
         private int totalPages() {
@@ -533,7 +532,7 @@ public class GnsjBridge {
         }
 
         private void drawButton(Canvas c, RectF r, int bgColor, int strokeColor, String text, float ts) {
-            pBtnStroke.setStrokeWidth(1.4f * dp);
+            pBtnStroke.setStrokeWidth(1.5f * dp);
             pBtnBg.setColor(bgColor);
             c.drawRoundRect(r, 8 * dp, 8 * dp, pBtnBg);
             pBtnStroke.setColor(strokeColor);
@@ -642,32 +641,32 @@ public class GnsjBridge {
                     c.drawRoundRect(rWinBg, 9 * dp, 9 * dp, pBtnStroke);
 
                     drawButton(c, rFoldBtn, foldExpanded ? 0xFF26333C : 0xF21B252D, 0xFFFFB74D,
-                            foldExpanded ? "清道夫面板  点击收起" : "清道夫面板  点击展开", 11.5f);
+                            foldExpanded ? "清道夫面板  点我收起" : "清道夫面板  点我展开", 10.5f);
 
                     if (foldExpanded) {
                         String title = nativeGetBtnTitle();
-                        drawButton(c, rTitle, 0xE6B71C1C, 0xFFE05258, title == null ? "KILL" : title, 14.5f);
+                        drawButton(c, rTitle, 0xE6A81E26, 0xFFE05258, title == null ? "KILL" : title, 16.5f);
                         String tl = nativeGetTargetLabel();
-                        drawButton(c, rTarget, 0xD9101418, 0xFFFFB74D, tl == null ? "" : tl, 10f);
+                        drawButton(c, rTarget, 0xD9101418, 0xFFFFB74D, tl == null ? "" : tl, 10.5f);
                         String ml = nativeGetModeLabel();
-                        drawButton(c, rMode, 0xD9101418, 0xFF90A4AE, ml == null ? "" : ml, 10f);
+                        drawButton(c, rMode, 0xD9101418, 0xFF90A4AE, ml == null ? "" : ml, 10.5f);
                         String al = nativeGetAutoLabel();
-                        drawButton(c, rAuto, 0xD9101418, 0xFF78909C, al == null ? "" : al, 10f);
+                        drawButton(c, rAuto, 0xD9101418, 0xFF78909C, al == null ? "" : al, 10.5f);
                         int bm = 0;
                         try { bm = nativeGetBlastMode(); } catch (Throwable ignored) {}
                         String bml = nativeGetBlastLabel();
                         drawButton(c, rBlastMode, bm == 1 ? 0xE6581E1A : 0xD9101418, bm == 1 ? 0xFFFF7043 : 0xFF90A4AE,
-                                bml == null ? "" : bml, 10.0f);
+                                bml == null ? "" : bml, 10f);
                         boolean mbOn = false;
                         try { mbOn = nativeIsManualBoomOn(); } catch (Throwable ignored) {}
                         String bnl = nativeGetBoomNowLabel();
-                        drawButton(c, rBoomNow, mbOn ? 0xE6A83C00 : 0xE0C25712, mbOn ? 0xFFFFD54F : 0xFFFFA726,
-                                bnl == null ? "BOOM" : bnl, 10f);
+                        drawButton(c, rBoomNow, mbOn ? 0xE6A83C00 : 0xE6B85614, mbOn ? 0xFFFFD54F : 0xFFFFA726,
+                                bnl == null ? "BOOM" : bnl, 10.5f);
                         String rl = nativeGetDevRndLabel();
-                        drawButton(c, rDevRnd, 0xD9101418, 0xFF78909C, rl == null ? "" : rl, 10f);
+                        drawButton(c, rDevRnd, 0xD9101418, 0xFF5CB3FF, rl == null ? "" : rl, 10f);
                         String cl = nativeGetDevCusLabel();
-                        drawButton(c, rDevCus, 0xD9101418, 0xFF9FA8DA, cl == null ? "" : cl, 10f);
-                        drawButton(c, rRefresh, 0xE6226E37, 0xFF7CE495, "解封并刷新联机", 10f);
+                        drawButton(c, rDevCus, 0xD9101418, 0xFFB388FF, cl == null ? "" : cl, 10f);
+                        drawButton(c, rRefresh, 0xE6207A3A, 0xFF7CE495, "解封并刷新联机", 11f);
                     }
                     drawRosterPanel(c);
                 } else {
@@ -685,13 +684,6 @@ public class GnsjBridge {
             return (bear > 0f ? "右" : "左") + Math.round(a) + "°";
         }
 
-        private String dirShort(float bear) {
-            float a = Math.abs(bear);
-            if (a < 12f) return "正前";
-            if (a > 168f) return "正后";
-            return (bear > 0f ? "右" : "左") + Math.round(a);
-        }
-
         private void drawRosterPanel(Canvas c) {
             long nowT = System.currentTimeMillis();
             if (nowT - rLastFetch >= 100 || rLastFetch == 0) {
@@ -701,23 +693,28 @@ public class GnsjBridge {
                     rSelfHp = nativeGetSelfHp();
                 } catch (Throwable ignored) {}
             }
-            if (!foldExpanded) return;
+            int pages = totalPages();
+            if (rPage < 0) rPage = 0;
+            if (rPage >= pages) rPage = pages - 1;
 
             boolean anySel = false;
             for (int i = 0; i < rCount && i < R_MAX; i++) {
                 if ((int) rBuf[i * R_STRIDE + 6] != 0) { anySel = true; break; }
             }
 
-            String hdr = rosterOpen ? "收起HP表" : ("HP表(" + rCount + ")");
-            drawButton(c, rRosterHdr, rosterOpen ? 0xE61E323E : 0xD9141C22,
-                    rosterOpen ? 0xFF4FC3F7 : (anySel ? 0xFFFFA726 : 0xFF78909C), hdr, 10f);
+            pBtnBg.setColor(0xD90C1014);
+            c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnBg);
+            pBtnStroke.setColor(anySel ? 0xFFFFA726 : 0xFF78909C);
+            pBtnStroke.setStrokeWidth(1.8f * dp);
+            c.drawRoundRect(rRosterBg, 9 * dp, 9 * dp, pBtnStroke);
+
+            String hdr = rosterOpen
+                    ? ("玩家HP/ID表(" + rCount + "人) 点我收起")
+                    : ("玩家HP/ID表(" + rCount + "人) 点我展开");
+            drawButton(c, rRosterHdr, 0xD9161E24, anySel ? 0xFFFFA726 : 0xFF90A4AE, hdr, 11.5f);
             if (!rosterOpen) return;
 
-            int pages = totalPages();
-            if (rPage < 0) rPage = 0;
-            if (rPage >= pages) rPage = pages - 1;
-
-            drawButton(c, rSelfBox, 0xCC101C18, 0xFF66BB6A, "自己HP:" + (rSelfHp < 0 ? "--" : rSelfHp), 10f);
+            drawButton(c, rSelfBox, 0xCC101C18, 0xFF66BB6A, "自己HP:" + (rSelfHp < 0 ? "--" : rSelfHp), 10.5f);
             drawButton(c, rClearSel, 0xCC2A1618, 0xFFFF8A80, "取消勾选", 10f);
 
             for (int i = 0; i < rK; i++) {
@@ -733,56 +730,95 @@ public class GnsjBridge {
                 int team = (int) rBuf[b + 5];
                 boolean sel = ((int) rBuf[b + 6]) != 0;
                 int st = (int) rBuf[b + 7];
+                float dy = rBuf[b + 8];
                 RectF rr = rRowRects[i];
                 if (rr.width() <= 0) continue;
 
-                pBtnBg.setColor(sel ? 0xF04A2E10 : 0xE01A222B);
-                c.drawRoundRect(rr, 5 * dp, 5 * dp, pBtnBg);
-                pBtnStroke.setColor(sel ? 0xFFFFB74D : (st != 0 ? 0xFFFF7043 : 0xFF455A64));
-                pBtnStroke.setStrokeWidth((sel ? 1.6f : 1f) * dp);
-                c.drawRoundRect(rr, 5 * dp, 5 * dp, pBtnStroke);
+                pBtnBg.setColor(sel ? 0xEE3A2610 : 0xC710151A);
+                c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnBg);
+                pBtnStroke.setColor(sel ? 0xFFFFA726 : 0xFF37474F);
+                pBtnStroke.setStrokeWidth((sel ? 2f : 1.1f) * dp);
+                c.drawRoundRect(rr, 6 * dp, 6 * dp, pBtnStroke);
 
-                float ccx = rr.left + 9f * dp, ccy = rr.centerY();
+                // 左侧单选圈
+                float ccx = rr.left + 13f * dp, ccy = rr.centerY();
+                pBtnStroke.setColor(sel ? 0xFFFFB74D : 0xFF90A4AE);
+                pBtnStroke.setStrokeWidth(1.6f * dp);
+                c.drawCircle(ccx, ccy, 6.5f * dp, pBtnStroke);
                 if (sel) {
                     pBtnBg.setColor(0xFFFFB74D);
                     c.drawCircle(ccx, ccy, 3.8f * dp, pBtnBg);
-                } else {
-                    pBtnStroke.setColor(0xFF90A4AE);
-                    pBtnStroke.setStrokeWidth(1.2f * dp);
-                    c.drawCircle(ccx, ccy, 3.5f * dp, pBtnStroke);
                 }
 
-                float ty = rr.centerY() - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
-                pBtnText.setFakeBoldText(true);
+                float leftTx = rr.left + 25f * dp;
+                float l1y0 = rr.top + 1.5f * dp, l1y1 = rr.top + 15.5f * dp;
+                float l2y0 = rr.top + 17f * dp, l2y1 = rr.top + 32.5f * dp;
 
-                // Column 1: nickname (left aligned at left+15dp, budget 63dp)
+                // 第一行左：昵称（按队伍着色） + #netId
                 pBtnText.setTextAlign(Paint.Align.LEFT);
-                pBtnText.setTextSize(10.5f * dp);
-                pBtnText.setColor(team == 1 ? 0xFF81C784 : 0xFFFFFFFF);
+                pBtnText.setFakeBoldText(true);
+                pBtnText.setTextSize(11.5f * dp);
+                pBtnText.setColor(team == 1 ? 0xFF81C784 : 0xFFFFEBEE);
                 String nm = rNames[gi] == null ? "" : rNames[gi];
-                if (nm.length() == 0) nm = "#" + nid;
-                c.drawText(fitText(nm, 63f * dp), rr.left + 15f * dp, ty, pBtnText);
+                String shownNm = fitText(nm, 108f * dp);
+                float ty1 = (l1y0 + l1y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                c.drawText(shownNm, leftTx, ty1, pBtnText);
+                float nx = leftTx + pBtnText.measureText(shownNm) + 4f * dp;
+                pBtnText.setTextSize(10.5f * dp);
+                pBtnText.setColor(0xFF80DEEA);
+                float ty1b = (l1y0 + l1y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                c.drawText("#" + nid, nx, ty1b, pBtnText);
 
-                // Column 2: HP (left aligned at left+82dp, budget 36dp)
+                // 第二行左：血条 + HP 数值 + 状态
                 boolean fakeShown = suspectedLock && ((rBuf[b + 2] > 0.5f) || hp <= 0);
                 int hpCol = dead ? 0xFF9E9E9E : (fakeShown ? 0xFFFF8A65 : (hp > 60 ? 0xFF34C759 : (hp > 25 ? 0xFFFFB300 : 0xFFFF3B30)));
-                String hpTxt = dead ? "阵亡" : (fakeShown ? "锁血" : ("HP" + hp));
-                pBtnText.setTextSize(10f * dp);
+                float ratio = dead ? 0f : (fakeShown ? 0.35f : Math.max(0f, Math.min(1f, hp / 100f)));
+                float barL = leftTx, barR = barL + 50f * dp;
+                float barT = rr.top + 21.5f * dp, barB = rr.top + 27.5f * dp;
+                c.drawRect(barL, barT, barR, barB, pHpBg);
+                if (ratio > 0f) {
+                    pHp.setColor(hpCol);
+                    c.drawRect(barL, barT, barL + (barR - barL) * ratio, barB, pHp);
+                }
+                pBtnText.setTextSize(9.5f * dp);
                 pBtnText.setColor(hpCol);
-                c.drawText(fitText(hpTxt, 36f * dp), rr.left + 82f * dp, ty, pBtnText);
+                String hpTxt = dead ? "阵亡" : (fakeShown ? "假死锁血" : ("HP" + hp));
+                float ty2 = (l2y0 + l2y1) * 0.5f - (pBtnText.descent() + pBtnText.ascent()) * 0.5f;
+                float hpTxX = barR + 4f * dp;
+                c.drawText(hpTxt, hpTxX, ty2, pBtnText);
+                float stX = hpTxX + pBtnText.measureText(hpTxt) + 4f * dp;
+                pBtnText.setTextSize(9.5f * dp);
+                String tagTxt = null;
+                int tagCol = 0xFFFFFFFF;
+                if ((st & 2) != 0) { tagTxt = sel ? "推炸·已选" : "推炸"; tagCol = 0xFFFF7043; }
+                else if ((st & 1) != 0) { tagTxt = sel ? "打击·已选" : "打击"; tagCol = 0xFFFFF176; }
+                else if (suspectedLock) { tagTxt = sel ? "锁血?·已选" : "锁血?"; tagCol = 0xFFFF8A65; }
+                else if (sel) { tagTxt = "已选"; tagCol = 0xFFFFD54F; }
+                if (tagTxt != null) {
+                    pBtnText.setColor(tagCol);
+                    c.drawText(fitText(tagTxt, (rr.right - 88f * dp) - stX), stX, ty2, pBtnText);
+                }
 
-                // Column 3: distance + bearing (right aligned at right-5dp, budget 66dp)
+                // 右侧：距离+方位（找人定位），下方队伍+高低差
                 pBtnText.setTextAlign(Paint.Align.RIGHT);
-                pBtnText.setTextSize(10f * dp);
+                pBtnText.setTextSize(10.5f * dp);
                 pBtnText.setColor(0xFFFFE082);
-                String locTxt = Math.round(dist) + "m " + dirShort(bear);
-                c.drawText(fitText(locTxt, 66f * dp), rr.right - 5f * dp, ty, pBtnText);
+                String locTxt = Math.round(dist) + "m " + dirStr(bear);
+                c.drawText(locTxt, rr.right - 6f * dp, ty1b, pBtnText);
+
+                StringBuilder rb = new StringBuilder(team == 1 ? "队友" : "敌方");
+                if (dy >= 5f) rb.append(" 上+").append(Math.round(dy)).append("m");
+                else if (dy <= -5f) rb.append(" 下").append(Math.round(-dy)).append("m");
+                pBtnText.setTextSize(9.5f * dp);
+                pBtnText.setColor(team == 1 ? 0xFF81C784 : 0xFFEF9A9A);
+                c.drawText(rb.toString(), rr.right - 6f * dp, ty2, pBtnText);
             }
 
-            drawButton(c, rPagePrev, 0xD9101418, 0xFF78909C, "上一页", 10f);
+            pBtnText.setTextAlign(Paint.Align.CENTER);
+            drawButton(c, rPagePrev, 0xD9101418, 0xFF78909C, "上一页", 10.5f);
             drawButton(c, rPageInfo, 0xD9101418, anySel ? 0xFFFFA726 : 0xFF78909C,
-                    (rPage + 1) + "/" + pages + (anySel ? " 定位" : ""), 10f);
-            drawButton(c, rPageNext, 0xD9101418, 0xFF78909C, "下一页", 10f);
+                    (rPage + 1) + "/" + pages + (anySel ? "页·定位" : "页(滑)"), 10f);
+            drawButton(c, rPageNext, 0xD9101418, 0xFF78909C, "下一页", 10.5f);
         }
     }
 }
